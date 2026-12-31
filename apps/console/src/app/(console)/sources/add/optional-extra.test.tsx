@@ -57,6 +57,16 @@ test("the import page of an existing source leads back to that source", () => {
   assert.ok(page("new").includes('href="/data-sources/add"'));
 });
 
+test("the import introduction keeps two linked accounts and counts the rest", () => {
+  const names = ["Family", "Weekend", ...Array.from({ length: 9 }, (_, i) => "Other " + i)];
+  const page = renderToStaticMarkup(<KeyConnectBody action={() => undefined} blockers={[]} credentialKind="secret_bundle"
+    extra={{ ...extra, submitLabel: null }} fields={fields} fileUploadForm={(_, intro) => intro} helpUrl={null} keyIsOptional
+    mode="new" service={{ ...service, accounts: names.map(displayName => ({ displayName, connectionId: displayName })) }} storageReady />);
+  assert.match(page.replace(/<[^>]+>/g, ""), /You already have Family, Weekend and 9 more\. This adds another account\./);
+  assert.deepEqual([...page.matchAll(/connection_id=(Family|Weekend)"/g)].map(match => match[1]), ["Family", "Weekend"]);
+  assert.doesNotMatch(visibleText(page), /Other 0|This saves your Invented data/);
+});
+
 test("the reason drops a leading \"optional\" and is absent when the connector gives none", () => {
   assert.equal(extraReason("Optional. It brings the older records."), "It brings the older records.");
   assert.equal(extraReason("It brings the older records."), "It brings the older records.");

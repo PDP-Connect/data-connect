@@ -562,7 +562,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         const total = [...members.values()].reduce((sum, { spec }) => sum + spec.size, 0);
         const unreadableCount = unreadable + unreadableAtSelection;
         if (!resume && ![...members.keys()].some(name => name.includes("/"))) {
-          throw new UploadRequestError("upload_folder_empty", oversized ? oversizedFolderWords(oversized) : fileUploadCopy.emptyFolder);
+          throw new UploadRequestError("upload_folder_empty", oversized ? oversizedFolderWords(oversized, maxFileBytes) : fileUploadCopy.emptyFolder);
         }
         if (staging && work) {
           if (!resume) {

@@ -74,6 +74,27 @@ test("a first account is not asked for a name", async (t) => {
   assert.equal(container.querySelector("#connection-upload-name"), null);
 });
 
+test("a name entered after reloading step three stays editable and is sent in full", async (t) => {
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({ error: { message: "Stopped here." } }, { status: 503 });
+  });
+  dom.window.history.replaceState(null, "", "/?import_step=file");
+  const { container, close } = await mount("Invented", inventedMethods, { fields: [field] });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  for (const value of ["M", "Mo", "Mom"]) {
+    await input(container, "connection-upload-name", value);
+    assert.equal(container.querySelector<HTMLInputElement>("#connection-upload-name")?.value, value);
+  }
+  await input(container, "upload-detail-recovery", "test-key");
+  await chooseFile(container, new File(["backup"], "backup.db"));
+  await act(async () => {
+    container.querySelector("form")?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  assert.deepEqual(sent, [{ setup_fields: {}, display_name: "Mom" }]);
+});
+
 test("a new import offers the file first even when its source accepts a folder", async (t) => {
   const { container, close } = await mount(undefined, { folder_selection: true });
   t.after(close);
@@ -239,6 +260,34 @@ test("a shared computer link shows only the copied-folder instruction and picker
   assert.match(mounted.container.textContent, /Choose the folder you copied from the phone/);
   assert.doesNotMatch(mounted.container.textContent, /Use a computer instead|Import finished|half an hour|Need help/);
   assert.ok(mounted.container.querySelector("#connection-upload-folder"));
+});
+
+test("the shared computer link offers a ZIP in a browser without folder pickers", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => reply(accepted, accepted));
+  dom.window.history.replaceState(null, "", "/?import_step=folder&computer_link=1");
+  const mounted = await mount(undefined, inventedMethods, { connectionId: "invented-source", fromComputerLink: true });
+  t.after(async () => { await mounted.close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.equal(mounted.container.querySelector("#connection-upload-folder"), null);
+  assert.match(mounted.container.textContent, /Choose a ZIP of the folder you copied/);
+  const picker = mounted.container.querySelector<HTMLInputElement>("#connection-upload-zip");
+  assert.equal(picker?.accept, ".zip");
+  assert.equal(picker?.disabled, false);
+  assert.doesNotMatch(mounted.container.textContent, /try another browser|Use a computer instead/);
+});
+
+test("a stopped folder on the shared computer link only offers to choose it again when nothing was saved", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => reply({
+    ...accepted, id: "unfinished", state: "uploading", reused_primary: true,
+    folder: { file_count: 1, total_bytes: 20, received_bytes: 0 },
+  }, accepted));
+  dom.window.history.replaceState(null, "", "/?import_step=folder&computer_link=1");
+  const mounted = await mount(undefined, inventedMethods, { connectionId: "invented-source", fromComputerLink: true });
+  t.after(async () => { await mounted.close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(mounted.container.textContent, /The upload stopped\. Nothing is saved yet\./);
+  assert.match(mounted.container.textContent, /Choose the folder again\. Your browser has to open the whole folder again first\./);
+  assert.doesNotMatch(mounted.container.textContent, /isn’t sent again|7 days|Use a computer instead/);
+  await click(mounted.container, "Delete this upload");
+  assert.match(mounted.container.textContent, /Delete this upload\? What is already imported and your original files stay\./);
 });
 
 test("a waiting sign-in survives reload and the import screen changes once the person signs in", async (t) => {
@@ -639,7 +688,8 @@ test("a folder continues without a member above the server's limit", async (t) =
   Object.defineProperty(picker, "files", { configurable: true, value: files });
   await act(async () => picker.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
   assert.deepEqual(sent, { layout: "folder", reuse_primary: true, reuse_from: accepted.id, file_count: 1, total_bytes: 4, oversized_count: 1 });
-  assert.match(container.textContent, /1 file wasn’t added. It is larger than your server accepts./);
+  assert.match(container.textContent, /1 file wasn’t added\. It is larger than 4 B, the most your server accepts\./);
+  assert.ok(button(container, "Choose the folder again"));
 });
 
 test("the browser leaves out only an unfinished member when it reopens a folder", async (t) => {

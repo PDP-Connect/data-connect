@@ -106,6 +106,7 @@ async function resolveConnectorContext(
       data: [match],
     } = await listConnectorSummaries({
       connectionRouteId: resolveConnectorSummaryRouteId(connectorId, connectorInstanceId),
+      profile: "identity_inventory",
     });
     return buildConnectorContext(connectorId, match);
   } catch (error) { unstable_rethrow(error);

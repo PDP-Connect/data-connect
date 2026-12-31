@@ -1403,11 +1403,6 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
     await assert.rejects(uploads.complete(source, candidate.id), { code });
     await uploads.discard(source, candidate.id);
   }
-  const oversizedMember = await uploads.begin(source, [sameName, fileSpec("extras.zip", ZIP_WITH_FILE, true)]);
-  await uploads.append(source, oversizedMember.id, 0, 0, bytes("abcd"));
-  await uploads.append(source, oversizedMember.id, 1, 0, bytes(ZIP_WITH_FILE));
-  await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_file_too_large", message: /Extras\/example.txt/ });
-  await uploads.discard(source, oversizedMember.id);
   for (const path of ["CON.txt", "Extras//bad", `Extras/${"a".repeat(256)}`, "Extras/\u202efile"]) {
     await assert.rejects(uploads.begin(source, [fileSpec(path, "x")]), { code: "upload_files_invalid" });
   }
@@ -1422,6 +1417,38 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
   free = 999_999n;
   await assert.rejects(uploads.append(source, noRoom.id, 0, 0, bytes("abcd")), { code: "upload_disk_full" });
   assert.equal((await uploads.status(source, noRoom.id)).files[0]?.offset, 0);
+});
+
+test("ZIP upload omits an oversized entry while still validating all its bytes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-zip-omission-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const uploads = createConnectionFileUploads(dir);
+  const source = { connectionId: "cin_zip", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  // Deflated text members: large.txt has five bytes and small.txt has two.
+  const archive = Buffer.from("UEsDBBQAAAAIAAAAIQC+KWtZBwAAAAUAAAAQAAAARXh0cmFzL2xhcmdlLnR4dMtJLEpPBQBQSwMEFAAAAAgAAAAhAEfd3HkEAAAAAgAAABAAAABFeHRyYXMvc21hbGwudHh0y88GAFBLAQIUAxQAAAAIAAAAIQC+KWtZBwAAAAUAAAAQAAAAAAAAAAAAAACAAQAAAABFeHRyYXMvbGFyZ2UudHh0UEsBAhQDFAAAAAgAAAAhAEfd3HkEAAAAAgAAABAAAAAAAAAAAAAAAIABNQAAAEV4dHJhcy9zbWFsbC50eHRQSwUGAAAAAAIAAgB8AAAAZwAAAAAA", "base64");
+  async function upload(zip: Buffer) {
+    const receipt = await uploads.begin(source, [fileSpec("records.export", "abcd"), fileSpec("extras.zip", zip, true)]);
+    await uploads.append(source, receipt.id, 0, 0, Readable.from([Buffer.from("abcd")]));
+    await uploads.append(source, receipt.id, 1, 0, Readable.from([zip]));
+    return receipt.id;
+  }
+  const id = await upload(archive);
+  await assert.rejects(uploads.complete(source, id, undefined, 3), { code: "upload_file_too_large", message: /records\.export/ });
+  const result = await uploads.complete(source, id, undefined, 4);
+  assert.equal(result.oversized_files, 1);
+  assert.equal(result.skipped_files, 1);
+  const saved = join(dir, "_connection_uploads", id, "published");
+  assert.equal(readFileSync(join(saved, "records.export"), "utf8"), "abcd");
+  assert.equal(readFileSync(join(saved, "Extras/small.txt"), "utf8"), "ok");
+  assert.equal(existsSync(join(saved, "Extras/large.txt")), false);
+  await uploads.discard(source, id);
+
+  const corrupt = Buffer.from(ZIP_WITH_FILE);
+  const dataOffset = 30 + corrupt.readUInt16LE(26);
+  corrupt[dataOffset] = corrupt.readUInt8(dataOffset) ^ 1;
+  const damaged = await upload(corrupt);
+  await assert.rejects(uploads.complete(source, damaged, undefined, 4), { code: "upload_zip_damaged" });
+  assert.equal(existsSync(join(dir, "_connection_uploads", damaged, "published")), false);
 });
 
 test("saving an extra on a paused source starts nothing", async () => {

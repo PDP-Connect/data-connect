@@ -5,6 +5,7 @@ import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import { formatCount } from "@pdpp/display/plain-words";
 import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
@@ -16,6 +17,7 @@ import { isUncheckedDefinition, type ConnectorDefinition } from "../../lib/conne
 import { DefinitionOriginNote, DefinitionRemoval } from "./connector-definition-notice.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { offAtFirstLine } from "../../lib/not-copied-words.ts";
+import { DEFAULT_LANGUAGE } from "../../history/day-cut.ts";
 import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
@@ -117,19 +119,22 @@ export function NewServiceNote({ name, tier }: { name: string; tier: string | nu
 }
 
 /** "You already have <name>. This adds another account." with the name field. */
-export function ExistingAccountsNote({ accounts, connectorKey }: { accounts: readonly ExistingAccount[]; connectorKey: string }) {
+export function ExistingAccountsNote({ accounts, compact = false, connectorKey }: { accounts: readonly ExistingAccount[]; compact?: boolean; connectorKey: string }) {
   if (accounts.length === 0) return null;
+  const shown = compact ? accounts.slice(0, 2) : accounts;
+  const more = accounts.length - shown.length;
   return (
     <p className="pdpp-caption text-muted-foreground" data-testid="existing-accounts-note">
       {accountCopy.already}{" "}
-      {accounts.map((account, index) => (
+      {shown.map((account, index) => (
         <span key={account.connectionId}>
-          {index > 0 ? (index === accounts.length - 1 ? " and " : ", ") : ""}
+          {index > 0 ? (index === shown.length - 1 && more === 0 ? " and " : ", ") : ""}
           <Link className="text-foreground underline underline-offset-2" href={`/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(account.connectionId)}`}>
             {account.displayName}
           </Link>
         </span>
       ))}
+      {more > 0 ? " and " + formatCount(more, DEFAULT_LANGUAGE) + " more" : null}
       . {accountCopy.addsAnother}
     </p>
   );

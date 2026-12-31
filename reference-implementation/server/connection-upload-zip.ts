@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createWriteStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -11,7 +11,7 @@ import { type Entry, openPromise } from "yauzl";
 import { withZipPathIndex } from "./connection-upload-zip-index.ts";
 import { ConnectionFileUploadError } from "./connection-upload-error.ts";
 import { safeConnectionUploadPath, sameConnectionUploadParents } from "./connection-upload-path.ts";
-import { CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, connectionUploadFileSizeMessage, connectionUploadPathKey } from "./manual-upload-limits.ts";
+import { CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, connectionUploadPathKey } from "./manual-upload-limits.ts";
 
 function damagedZip(cause?: unknown) {
   const error = new ConnectionFileUploadError(422, "upload_zip_damaged", "This ZIP is damaged or incomplete. Create it again or choose the folder directly.");
@@ -67,7 +67,7 @@ async function* entries(archive: string) {
   }
 }
 
-async function inspectZip(archive: string, uploadDirectory: string, maxBytes: number, maxFileBytes?: number) {
+async function inspectZip(archive: string, uploadDirectory: string, maxBytes: number) {
   try {
     return await withZipPathIndex(uploadDirectory, async (index) => {
       let root = "";
@@ -82,9 +82,6 @@ async function inspectZip(archive: string, uploadDirectory: string, maxBytes: nu
         if (!isDirectory) {
           if (++count > CONNECTION_UPLOAD_MAX_FILES) {
             throw new ConnectionFileUploadError(413, "upload_too_many_files", connectionUploadFileCountMessage());
-          }
-          if (maxFileBytes !== undefined && entry.uncompressedSize > maxFileBytes) {
-            throw new ConnectionFileUploadError(413, "upload_file_too_large", connectionUploadFileSizeMessage(path));
           }
           bytes += entry.uncompressedSize;
           if (bytes > maxBytes) {
@@ -106,8 +103,9 @@ async function inspectZip(archive: string, uploadDirectory: string, maxBytes: nu
   }
 }
 
-async function extractZip(archive: string, destination: string) {
+async function extractZip(archive: string, destination: string, maxFileBytes = Infinity) {
   const zip = await openPromise(archive, { autoClose: false, lazyEntries: true, strictFileNames: true }).catch(translateZipError);
+  const oversized = { files: 0, bytes: 0 };
   let pending: Promise<void>[] = [];
   async function drain() {
     const results = await Promise.allSettled(pending);
@@ -126,16 +124,24 @@ async function extractZip(archive: string, destination: string) {
       const task = (async () => {
         await mkdir(dirname(target), { recursive: true, mode: 0o700 });
         let crc = 0;
+        let bytes = 0;
         const crcCheck = new Transform({
           transform(chunk: Buffer, _encoding, callback) {
             crc = crc32(chunk, crc);
-            callback(null, chunk);
+            bytes += chunk.length;
+            // Drain and validate the whole entry even when its bytes won't be published.
+            callback(null, bytes <= maxFileBytes ? chunk : undefined);
           },
           flush(callback) {
             callback(crc === entry.crc32 ? null : damagedZip());
           },
         });
         await pipeline(await zip.openReadStreamPromise(entry), crcCheck, createWriteStream(target, { flags: "wx", mode: 0o600, flush: true }));
+        if (bytes > maxFileBytes) {
+          await unlink(target);
+          oversized.files += 1;
+          oversized.bytes += bytes;
+        }
       })();
       // A stream can fail before enumeration has filled the batch.
       void task.catch(() => {});
@@ -148,6 +154,7 @@ async function extractZip(archive: string, destination: string) {
     try { await drain(); }
     finally { zip.close(); }
   }
+  return oversized;
 }
 
 export async function unpackConnectionUploadZip({
@@ -159,9 +166,9 @@ export async function unpackConnectionUploadZip({
   maxFileBytes?: number | undefined;
   reservedName: string;
   reserve: (bytes: number) => Promise<void>;
-}): Promise<void> {
-  const { root, bytes } = await inspectZip(archive, dirname(destination), maxBytes, maxFileBytes);
+}): Promise<{ files: number; bytes: number }> {
+  const { root, bytes } = await inspectZip(archive, dirname(destination), maxBytes);
   if (connectionUploadPathKey(root) === connectionUploadPathKey(reservedName)) throw zipPathError();
   await reserve(bytes);
-  await extractZip(archive, destination);
+  return extractZip(archive, destination, maxFileBytes);
 }

@@ -3,11 +3,13 @@
 
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
+import { formatBytes } from "../../../sources/add/connect-copy.ts";
 
-export function oversizedFolderWords(count: number) {
+export function oversizedFolderWords(count: number, maxFileBytes: number | null) {
+  const limit = maxFileBytes === null ? "your server accepts." : formatBytes(maxFileBytes) + ", the most your server accepts.";
   return countWords(count, {
-    one: "file wasn’t added. It is larger than your server accepts.",
-    other: "files weren’t added. They are larger than your server accepts.",
+    one: "file wasn’t added. It is larger than " + limit,
+    other: "files weren’t added. They are larger than " + limit,
   }, DEFAULT_LANGUAGE);
 }
 

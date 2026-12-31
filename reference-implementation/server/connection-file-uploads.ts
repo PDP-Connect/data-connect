@@ -12,7 +12,7 @@ import { FOLDER_MANIFEST_BYTES, type FolderFile, type FolderProgress, changedLar
 import { safeConnectionUploadPath, validConnectionUploadTree } from "./connection-upload-path.ts";
 import { unpackConnectionUploadZip } from "./connection-upload-zip.ts";
 import { clearZipPathIndex } from "./connection-upload-zip-index.ts";
-import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MANIFEST_FILES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
+import { CONNECTION_UPLOAD_CHUNK_BYTES, CONNECTION_UPLOAD_MANIFEST_FILES, CONNECTION_UPLOAD_MAX_FILES, LEGACY_CONNECTION_UPLOAD_MAX_FILES, connectionUploadFileCountMessage, connectionUploadFileSizeMessage, manualUploadMaxBytes } from "./manual-upload-limits.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 export { CONNECTION_UPLOAD_CHUNK_BYTES, ConnectionFileUploadError };
@@ -85,6 +85,7 @@ interface UploadSet extends ConnectionUploadOwner {
   readonly finishedAt?: number | undefined;
   readonly runEpoch?: string | undefined;
   readonly expansionBytes?: number | undefined;
+  readonly oversizedArchiveFiles?: number;
   readonly preparingCopy?: true;
   readonly refusal?: { readonly status: number; readonly code: string; readonly message: string };
   readonly recordsCopied?: number;
@@ -100,7 +101,7 @@ function sameSource(upload: ConnectionUploadOwner, source: ConnectionUploadOwner
 
 function project(upload: UploadSet) {
   const folder = upload.folder;
-  const oversized = folder?.oversized_at_selection ?? 0;
+  const oversized = folder?.oversized_at_selection ?? upload.oversizedArchiveFiles ?? 0;
   const skipped = (folder?.omitted?.length ?? 0) + (folder?.unreadable_at_selection ?? 0) + oversized;
   return { id: upload.id, state: upload.state, run_id: upload.runId ?? null, records_copied: upload.recordsCopied, finished_at: upload.finishedAt,
     saved_at: upload.submittedAt ?? upload.updatedAt,
@@ -813,6 +814,8 @@ export function createConnectionFileUploads(baseDir: string, {
           return project(upload);
         }
         if (upload.folder) return completeFolder(upload, upload.folder, stillOwned);
+        const oversizedFile = upload.files.find(file => !file.archive && file.size > (maxFileBytes ?? Infinity));
+        if (oversizedFile) throw new ConnectionFileUploadError(413, "upload_file_too_large", connectionUploadFileSizeMessage(oversizedFile.path));
         const preparation = join(folder(id), "publishing");
         // An interruption before the metadata switch leaves no reader with this path.
         await removeUploadTree(preparation);
@@ -821,6 +824,7 @@ export function createConnectionFileUploads(baseDir: string, {
         let archive: ConnectionUploadFile | undefined;
         let publishedBytes = 0;
         let expansion = 0;
+        let oversizedArchiveFiles = 0;
         for (const [index, file] of upload.files.entries()) {
           if (upload.offsets[index] !== file.size) {
             throw new ConnectionFileUploadError(409, "upload_incomplete", "Finish uploading every file before saving the set.");
@@ -856,7 +860,7 @@ export function createConnectionFileUploads(baseDir: string, {
         }
         if (archive) {
           try {
-            await unpackConnectionUploadZip({ archive: fileOnDisk(id, archive), destination: preparation,
+            const oversized = await unpackConnectionUploadZip({ archive: fileOnDisk(id, archive), destination: preparation,
               reservedName: upload.files.find((file) => !file.archive && !file.path.includes("/"))?.path ?? "",
               maxBytes: manualUploadMaxBytes() - upload.files.filter((file) => !file.archive).reduce((total, file) => total + file.size, 0), maxFileBytes,
               reserve: (bytes) => locked("disk-reservation", async () => {
@@ -866,6 +870,8 @@ export function createConnectionFileUploads(baseDir: string, {
                 await save({ ...upload, expansionBytes: bytes });
               }, true),
             });
+            oversizedArchiveFiles = oversized.files;
+            publishedBytes -= oversized.bytes;
           } catch (error) {
             await removeUploadTree(preparation);
             await save({ ...upload, expansionBytes: undefined });
@@ -885,7 +891,8 @@ export function createConnectionFileUploads(baseDir: string, {
         await syncUploadParents(preparation);
         await checkStillOwned(upload, stillOwned);
         await rename(preparation, publishedDir(id));
-        const complete: UploadSet = { ...upload, expansionBytes: undefined, state: "complete", publishedBytes, ...touch() };
+        const complete: UploadSet = { ...upload, expansionBytes: undefined, state: "complete", publishedBytes,
+          ...(oversizedArchiveFiles > 0 && { oversizedArchiveFiles }), ...touch() };
         await save(complete);
         await clearStaging(id);
         return project(complete);
