@@ -548,12 +548,18 @@ on the server and console. The server passes the limit to connector runs. The
 50 MiB limit for a batch of records stays the same. Files larger than 8 MiB
 are stored in pieces. Back up the whole database. A server from before this
 change can still start, but cannot return the contents of those files.
+
+Two uploads can send data at a time. After a minute in the queue the server
+answers with HTTP 503 and a one-second retry delay. The built-in sender waits
+for HTTP 100 before it starts reading the file and retries a busy queue twice.
+
 Deleting the last reference makes the file unreadable immediately. The server
 checks for work every second and frees up to 16 MiB per transaction, with a
 short pause between groups. It resumes after a restart and retries failed
 cleanup after five seconds. If an upload process dies, its unfinished file
-becomes eligible after at most a minute. The database can reuse the space
-without reducing its file size.
+becomes eligible after at most ten minutes. That allows twice the five-minute
+idle timeout. A running writer renews its lease with each group and while
+paused. The database can reuse the space without reducing its file size.
 For PostgreSQL on a separate volume, set `PDPP_PG_DISK_PATH` to its mount
 point on the server so the free-space check measures the right volume.
 

@@ -18,6 +18,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
@@ -4000,6 +4001,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let cancelledBySystem = false;
   const cancelTerminalReason = (): "owner_cancel_forced" | "owner_cancelled" | "system_cancelled" =>
     cancelledBySystem ? "system_cancelled" : ownerCancelForced ? "owner_cancel_forced" : "owner_cancelled";
+  const blobStop = new AbortController();
   const terminalStopRequested = (): boolean => ownerCancelRequested || runTimedOut;
   const knownGaps: Record<string, unknown>[] = [];
   // Streams whose batch ingest was rejected as not_found for a stream the runtime
@@ -4958,7 +4960,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     let requests = 0;
     for (;;) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's status and wait out its backoff before the next.
-      response = await fetchWithNetworkRetry(
+      response = await fetchWithRetry(
         url,
         {
           body: ndjson,
@@ -5118,16 +5120,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     url.searchParams.set("stream", blob.stream);
     url.searchParams.set("record_key", encodeKey(blob.key));
     url.searchParams.set("mime_type", blob.mimeType);
-    const response = await fetchWithNetworkRetry(
+    const response = await fetchWithRetry(
       url.toString(),
       {
         body: blob.bytes,
         headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/octet-stream" },
         method: "POST",
-        signal: cancelSignal ?? null,
+        signal: blobStop.signal,
       },
       blob.stream,
-      "ingest_retry"
+      "blob_upload"
     );
     const bodyText = await response.text().catch(() => "");
     if (!response.ok) {
@@ -5410,50 +5412,48 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     );
   }
 
-  /**
-   * `fetch()` with a bounded retry against a network-level throw only (no
-   * response ever arrived) — the same failure class {@link postIngestBatchWithRetry}
-   * now retries, applied here because {@link commitState}'s PUT had none:
-   * before this existed, a bare `TypeError: fetch failed` on the STATE commit
-   * was uncaught, killing the run with `terminal_reason: runtime_error` after
-   * every record had already been durably accepted, and leaving the
-   * checkpoint `not_staged` for a run whose connector never got a chance to
-   * retry. An HTTP status the response DID carry is left to the caller, same
-   * division of responsibility as the ingest path.
-   */
-  async function fetchWithNetworkRetry(
+  // Network failures share one attempt budget with busy answers for buffered attachments.
+  // Ingest handles its own HTTP policy. State commits pass HTTP errors back to the caller.
+  async function fetchWithRetry(
     url: string,
     init: RequestInit,
     stream: string,
-    progressType: "ingest_retry" | "state_commit_retry"
+    operation: "ingest_retry" | "state_commit_retry" | "blob_upload"
   ): Promise<Response> {
     const maxAttempts = Math.max(1, ingestRetryPolicy.maxAttempts);
+    const isBlob = operation === "blob_upload";
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let response: Response | undefined;
+      if (isBlob) blobStop.signal.throwIfAborted();
       try {
-        // biome-ignore lint/performance/noAwaitInLoops: sequential retry is the point — each attempt must observe the previous one's failure before the next.
-        return await fetch(url, init);
+        // biome-ignore lint/performance/noAwaitInLoops: attempts must run in order.
+        response = await fetch(url, init);
       } catch (error) {
         if (attempt >= maxAttempts || !isRetryableFetchError(error) || terminalStopRequested()) {
           throw error;
         }
-        const delayMs = nextIngestRetryDelayMs({
-          attempt,
-          policy: ingestRetryPolicy,
-          random: ingestRetryRandom,
-          retryAfterMs: null,
-        });
-        onProgress({
-          attempt,
-          delay_ms: delayMs,
-          max_attempts: maxAttempts,
-          status: null,
-          stream,
-          type: progressType,
-        });
-        await ingestRetrySleep(delayMs);
       }
+      if (response) {
+        if (!isBlob || response.status !== 503 || attempt >= maxAttempts || terminalStopRequested()) return response;
+        await response.body?.cancel().catch(() => undefined);
+      }
+      const delayMs = nextIngestRetryDelayMs({
+        attempt,
+        policy: ingestRetryPolicy,
+        random: ingestRetryRandom,
+        retryAfterMs: response ? parseIngestRetryAfterMs(response.headers.get("retry-after")) : null,
+      });
+      onProgress({
+        attempt,
+        delay_ms: delayMs,
+        max_attempts: maxAttempts,
+        status: response?.status ?? null,
+        stream,
+        type: isBlob ? "ingest_retry" : operation,
+      });
+      await (isBlob ? wait(delayMs, undefined, { signal: blobStop.signal }) : ingestRetrySleep(delayMs));
     }
-    throw new Error("unreachable: fetchWithNetworkRetry loop exited without returning or throwing");
+    throw new Error("unreachable: fetchWithRetry loop exited without returning or throwing");
   }
 
   // Process a STATE message: persist to RS
@@ -5468,7 +5468,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     const url = stateUrl.toString();
     try {
-      const resp = await fetchWithNetworkRetry(
+      const resp = await fetchWithRetry(
         url,
         {
           body: JSON.stringify({ state: { [stream]: cursor } }),
@@ -5680,6 +5680,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           return;
         }
         runTimedOut = true;
+        blobStop.abort();
         runtimeTimeoutReason = "assistance_timed_out";
         onProgress({
           assistance_request_id: assistanceRequestId,
@@ -5702,6 +5703,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (terminalEventRecorded || terminalStopRequested()) {
         return;
       }
+      blobStop.abort();
       runTimedOut = cancelSignal?.reason === "run_timed_out";
       if (!runTimedOut && ownerCancelSealed) {
         // The owner record is already being stored, so the run's outcome is
@@ -5764,6 +5766,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return;
       }
       cleanedUp = true;
+      blobStop.abort();
       clearTerminateTimer();
       clearAllAssistanceTimeouts();
       // Unconditional, swallows its own errors: a failed temp-file unlink must

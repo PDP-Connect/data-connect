@@ -5075,7 +5075,8 @@ async function persistContentAddressedBlobWithinFence({
       mimeType,
       sizeBytes,
       sha256,
-      Buffer.isBuffer(data) ? data : null,
+      // SQLite accepts an integer here. The previous reader rejects it, but serves NULL as an empty file.
+      Buffer.isBuffer(data) ? data : -1,
     ]);
     if (blobResult.changes && !Buffer.isBuffer(data)) {
       const published = exec(referenceQueries.blobsPublishUpload, [blobId, data.uploadId]);
@@ -8589,6 +8590,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     req.tokenInfo = {
       active: true,
       pdpp_token_kind: "run_blob_upload",
+      run_id: binding.runId,
       subject_id: binding.ownerSubjectId,
     };
     next();

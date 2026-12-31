@@ -1458,6 +1458,12 @@ export function createApp({
     if (routeProfile) routeProfile.setupMs += performance.now() - setupStartedAt;
     const fastifyRouteStartedAt = routeProfile ? performance.now() : 0;
     if (streamsBlob) {
+      // Node normally sends 100 immediately. Let the upload route ask for bytes only
+      // after admission, so a sender can retry a busy queue with its source untouched.
+      fastify.server.on("checkContinue", (request, reply) => {
+        if (request.method !== "POST" || request.url?.split("?", 1)[0] !== path) reply.writeContinue();
+        fastify.server.emit("request", request, reply);
+      });
       // This route accepts any media type as bytes. Leave the other routes' parsers in place.
       fastify.register(async (uploads) => {
         uploads.removeAllContentTypeParsers();
