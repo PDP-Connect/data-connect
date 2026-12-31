@@ -134,7 +134,7 @@ function getUploadIterator(content: ReferenceBlobUploadContent): AsyncIterator<B
   };
 }
 
-function createHashingUploadBody(source: UploadSource, expectedSize?: number): HashingUploadBody {
+function createHashingUploadBody(source: UploadSource, expectedSize: number | undefined, opened: WeakSet<object>): HashingUploadBody {
   const hash = createHash("sha256");
   // A handed-in file can fail to open before Continue. Observe errors from the moment we own it.
   let content = typeof source === "function" ? undefined : source;
@@ -146,6 +146,15 @@ function createHashingUploadBody(source: UploadSource, expectedSize?: number): H
   let sizeBytes = 0;
   let settled = false;
   let started = false;
+  let reading = false;
+  const readNext = async (from: ReturnType<typeof getUploadIterator>) => {
+    reading = true;
+    try {
+      return await from.next();
+    } finally {
+      reading = false;
+    }
+  };
   let sourceFailure: unknown;
   let sourceFailed = false;
   let resolveDigest: (value: { sha256: string; sizeBytes: number }) => void = () => undefined;
@@ -186,7 +195,10 @@ function createHashingUploadBody(source: UploadSource, expectedSize?: number): H
     }
     try {
       if (content && !iterator) iterator = getUploadIterator(content);
-      await iterator?.return?.();
+      const ended = iterator?.return?.();
+      // A generator answers return() only after its open read. That read may never end, so do not wait for it.
+      if (reading) ended?.catch(() => undefined);
+      else await ended;
     } catch {
       // Teardown must preserve the original source, transport or HTTP failure.
     }
@@ -202,12 +214,18 @@ function createHashingUploadBody(source: UploadSource, expectedSize?: number): H
       try {
         if (closing) throw new Error("Upload closed");
         if (typeof source === "function" && !content) {
-          content = source();
+          const next = source();
+          // A used stream reads as an empty file. Only a list can be read twice.
+          if (!Array.isArray(next)) {
+            if (opened.has(next)) throw new Error("The upload source was not opened again");
+            opened.add(next);
+          }
+          content = next;
           closed = observe(content);
         }
         if (!content) throw new Error("No upload source");
         iterator ??= getUploadIterator(content);
-        const next = await iterator.next();
+        const next = await readNext(iterator);
         if (next.done) {
           if (expectedSize !== undefined && sizeBytes !== expectedSize) throw new Error("File size changed during upload");
           settleDigest();
@@ -222,7 +240,7 @@ function createHashingUploadBody(source: UploadSource, expectedSize?: number): H
           // A server can answer and close as soon as it sees Content-Length bytes. Check EOF
           // before releasing the last chunk so a fast answer cannot cancel the final read.
           for (;;) {
-            const tail = await iterator.next();
+            const tail = await readNext(iterator);
             if (tail.done) break;
             if (tail.value.length) throw new Error("File size changed during upload");
           }
@@ -394,7 +412,8 @@ export function makeReferenceBlobUploader(args: {
   uploadToken: string;
 }): ReferenceBlobUploadFn {
   return async ({ connectorId, connectorInstanceId, content, sizeBytes, jsonPath, mimeType, recordKey, stream }) => {
-    let upload = createHashingUploadBody(content, sizeBytes);
+    const opened = new WeakSet<object>();
+    let upload = createHashingUploadBody(content, sizeBytes, opened);
     try {
       const url = makeBlobUploadUrl({
         connectorId,
@@ -424,7 +443,7 @@ export function makeReferenceBlobUploader(args: {
         // Only an untouched one-shot iterator can survive across attempts. Never send its suffix.
         if (replayable) {
           await upload.close();
-          upload = createHashingUploadBody(content, sizeBytes);
+          upload = createHashingUploadBody(content, sizeBytes, opened);
         }
         await wait(Number(retry) * 1000);
       }

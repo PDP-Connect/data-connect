@@ -780,6 +780,42 @@ test("a reopened file starts at byte zero after an intermediary sends Continue",
   assert.ok(sources.every((source) => source.closed));
 });
 
+test("a used stream is refused instead of being saved as an empty file", async (t) => {
+  const { path, server, upload } = await uploadFixture(t);
+  let ended = 0;
+  server.on("request", (request, reply) => {
+    request.once("data", () => reply.writeHead(503, { "Retry-After": "0" }).end());
+    request.on("end", () => {
+      ended += 1;
+      reply.end(JSON.stringify({
+        object: "blob", blob_id: BLOB_ID, mime_type: "text/plain", size_bytes: 0, sha256: createHash("sha256").digest("hex"),
+      }));
+    });
+  });
+  const same = createReadStream(path, { highWaterMark: 1 });
+  await assert.rejects(upload({
+    connectorId: CONNECTOR_ID, content: () => same, mimeType: "text/plain", recordKey: "same", stream: "attachments",
+  }), /was not opened again/);
+  assert.equal(ended, 0);
+});
+
+test("a refusal ends the upload while its source still waits for more", { timeout: 10_000 }, async (t) => {
+  const { server, upload } = await uploadFixture(t);
+  server.on("request", (request, reply) => {
+    request.once("data", () => reply.writeHead(401).end());
+  });
+  let release: () => void = () => undefined;
+  const more = new Promise<void>((resolve) => { release = resolve; });
+  t.after(() => release());
+  async function* slow() {
+    yield BYTES;
+    await more;
+  }
+  await assert.rejects(upload({
+    connectorId: CONNECTOR_ID, content: slow(), mimeType: "text/plain", recordKey: "slow", stream: "attachments",
+  }), /401/);
+});
+
 test("a server can close immediately after the declared last byte", async () => {
   const upload = makeReferenceBlobUploader({
     rsUrl: "http://localhost",
