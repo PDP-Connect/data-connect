@@ -11,3 +11,4 @@ JOIN client_event_subscriptions s ON s.subscription_id = q.subscription_id
 WHERE q.status = 'pending' AND q.next_attempt_at <= ?
   AND (q.delivery_claim_until IS NULL OR q.delivery_claim_until <= ?)
 ORDER BY q.next_attempt_at ASC, q.queue_id ASC
+LIMIT 100

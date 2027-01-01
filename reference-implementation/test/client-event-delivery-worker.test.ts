@@ -722,3 +722,28 @@ test("502 Bad Gateway: worker throttles without incrementing attempt_count", asy
   assert.ok(testRow, "502 row must be rescheduled");
   assert.equal(testRow.attempt_count, 0, "attempt_count must remain 0 after 502 throttle");
 });
+
+test("a backlog above one page is still delivered", async (t) => {
+  await setup();
+  t.after(teardown);
+
+  const receiver = await startReceiver();
+  t.after(() => receiver.close());
+
+  const actor = makeActor();
+  const created = await executeCreateSubscription({ actor, callbackUrl: receiver.url }, deps());
+  await executeVerificationOutcome(created.subscriptionId, "verified", deps());
+  for (let i = 0; i < 300; i += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: The queue is filled in order.
+    await executeEnqueueTestEvent(actor, created.subscriptionId, deps());
+  }
+  assert.equal((await listDueQueue(new Date(Date.now() + 60_000).toISOString())).length, 100);
+
+  const worker = createDeliveryWorker({
+    nowMs: () => Date.now() + 60_000,
+    randomJitterFactor: () => 1,
+    transport: async () => ({ bodyText: "ok", errorMessage: null, latencyMs: 1, statusCode: 200 }),
+  });
+  const result = await worker.tick();
+  assert.ok(result.outcomes.some((outcome) => outcome.kind === "delivered"));
+});
