@@ -1145,7 +1145,7 @@ test("a device without server steps says what to look for and offers no empty pa
 test("an overdue real schedule never prints a next check", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: model.displayName, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { person: PERSON, displayName: model.displayName, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }));
   assert.doesNotMatch(html, /Next check/);
 });
 

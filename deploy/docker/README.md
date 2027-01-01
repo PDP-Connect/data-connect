@@ -376,7 +376,7 @@ networks:
 
 In that container use `core:3000`. For
 Caddy, `reverse_proxy core:3000`; for nginx, `proxy_pass http://core:3000;`
-in both `location` blocks above.
+in every `location` block above, including both upload routes.
 
 For quickstart, create a network and connect the existing `pdpp` container
 and your proxy. Replace `your-proxy-container` with its container name:
@@ -387,7 +387,27 @@ docker network connect pdpp-proxy pdpp
 docker network connect pdpp-proxy your-proxy-container
 ```
 
-Point the proxy at `http://pdpp:3000`.
+Point the proxy at `http://pdpp:3000`. When you replace the DataConnect
+container, including during an update, run `docker network connect pdpp-proxy pdpp`
+again or add `--network pdpp-proxy` to the new `docker run` command.
+
+#### Check the address before sharing it
+
+Open `https://your-domain/.well-known/oauth-authorization-server` in a browser.
+Find `issuer`. It must match the address you open, for example
+`https://your-domain`. An app uses this address even if you can sign in at another one.
+
+- If you see `http://` or a different name, set `PDPP_REFERENCE_ORIGIN` to the
+  full HTTPS address. Put just the domain name alongside `localhost,127.0.0.1`
+  in `PDPP_TRUSTED_HOSTS`. Recreate Core as described [above](#reverse-proxy)
+  and check again.
+- If you see **Host not allowed** and the settings already match, check that the
+  proxy sends the name you typed in the browser. In Caddy, remove any
+  `header_up Host` override on this route. In nginx, use
+  `proxy_set_header Host $host;`. Reload the proxy and open the address again.
+- Use `https://` when you sign in. If `http://` opens the sign-in form instead
+  of taking you to HTTPS, close it and set the proxy to redirect HTTP to HTTPS.
+  Caddy does this automatically with the example above.
 
 ## Connect your first data source
 

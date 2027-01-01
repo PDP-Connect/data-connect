@@ -194,6 +194,7 @@ test("the owner gets an array too: the owner's handles, as on records, exact tim
 	const fx = await makeFixture(t);
 	nameDisconnected(fx);
 	await addFixtureOwner();
+	await runEnded("run_a_tied", INTERNAL_A, OLD_SUCCESS, "succeeded", { streams: [{ name: "saved_tracks" }] });
 	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
 	await runEnded("run_b_failed", INTERNAL_B, "2026-03-01T11:45:30.000Z", "failed");
 	for (const path of [`/v1/streams?${OWNER_SCOPE}`, `/v1/streams/top_artists?${OWNER_SCOPE}`]) {
@@ -204,6 +205,7 @@ test("the owner gets an array too: the owner's handles, as on records, exact tim
 			: rowsOf(reply).find((row) => row.name === "top_artists") as Record<string, unknown>;
 		const seen = byHandle(entriesOf(holder));
 		assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B, OWNER_C], path);
+		assert.deepEqual(seen.get(OWNER_C), { instance_id: OWNER_C, last_failure_at: null, last_success_at: null });
 		assert.deepEqual(seen.get(OWNER_A), { instance_id: OWNER_A, last_failure_at: null, last_success_at: OLD_SUCCESS });
 		assert.deepEqual(seen.get(OWNER_B), {
 			instance_id: OWNER_B,

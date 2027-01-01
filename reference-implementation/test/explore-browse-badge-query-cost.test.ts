@@ -5,7 +5,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import type { ExploreTimelineDependencies } from "../operations/rs-explore-timeline/index.ts";
+import { executeExploreTimeline, type ExploreTimelineDependencies } from "../operations/rs-explore-timeline/index.ts";
 import { BROWSE_TEXT_INTERNAL } from "../server/browse-content.ts";
 import { queryRecords } from "../server/records.ts";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
@@ -25,6 +25,8 @@ const sessionRows = [
   ["sessions", "untitled", { id: "untitled", title: null }],
   ["sessions", "empty", { id: "empty", title: null }],
   ["items", "message", { id: "message", session_id: "untitled", text: "A message" }],
+  ["items", "another", { id: "another", text: "Another" }],
+  ["items", "deleted", { id: "deleted", text: "Removed" }],
   ["items", "blank", { id: "blank", session_id: "untitled", text: "  " }],
 ] as const;
 
@@ -37,6 +39,30 @@ async function assertChildDeclaredBrowsing(deps: ExploreTimelineDependencies) {
   });
   assert.deepEqual(rows.rows.map(({ recordKey }) => recordKey).sort(), ["empty", "untitled"]);
   assert.equal(await deps.countNewSinceSnapshot({ snapshotSeq: 0, streams: ["sessions"] }), 2);
+  const page = { afterPosition: null, connectorId: "owner-connection", limit: 2, snapshotSeq: anchor.snapshotSeq, stream: "items" };
+  const visible = await deps.fetchPartitionPage(page);
+  assert.deepEqual(visible.rows.map(row => row.recordKey), ["message", "another"], "ties in key order, excluding blank and deleted records");
+  assert.deepEqual(visible, await deps.fetchPartitionPage({ ...page, recordKeys: ["another", "message"] }));
+  // Compare the page and its cursor with the former full buffer per stream.
+  // Keep the real database reads and the same pinned time in both walks.
+  const fixed = { ...deps, now: () => "2026-12-10T00:00:00.000Z" };
+  delete fixed.saveCursorBlob;
+  const input = { limit: 2, streams: ["items", "sessions"] };
+  const previous = await executeExploreTimeline(input, {
+    ...fixed, fetchPartitionPage: args => deps.fetchPartitionPage({ ...args, limit: 10 }),
+  });
+  const sizes: number[] = [];
+  const current = await executeExploreTimeline(input, {
+    ...fixed, fetchPartitionPage: args => {
+      if (!args.afterPosition) sizes.push(args.limit);
+      return deps.fetchPartitionPage(args);
+    },
+  });
+  assert.deepEqual(current, previous);
+  assert.deepEqual(sizes, [1, 1], "seed both streams without fetching a page of each");
+  assert.ok(current.next_cursor);
+  const next = await executeExploreTimeline({ ...input, cursor: current.next_cursor }, fixed);
+  assert.deepEqual([...current.data, ...next.data].map(row => row.record_key), ["untitled", "message", "empty", "another"]);
   const wordCandidates = await deps.fetchPartitionPage({
     afterPosition: null, connectorId: "owner-connection", limit: 3, snapshotSeq: anchor.snapshotSeq, stream: "items",
     recordKeys: ["blank", "message"],
@@ -125,6 +151,7 @@ test("browse badge batches declarations and counts once across many partitions",
     db.prepare("UPDATE connectors SET manifest = ? WHERE connector_id = 'source'")
       .run(makeManifest([...streams, ...sessionStreams]));
     for (const [stream, key, data] of sessionRows) insert.run("owner-connection", stream, key, JSON.stringify(data), stamp);
+    db.prepare("UPDATE records SET deleted = 1 WHERE record_key = 'deleted'").run();
     await assertChildDeclaredBrowsing(buildSqliteExploreTimelineDeps(person, true));
   } finally {
     Database.prototype.prepare = prepare;
@@ -192,6 +219,7 @@ test("Postgres: listing partitions returns the declarations in one statement and
     await postgresQuery("UPDATE connectors SET manifest = $1::jsonb WHERE connector_id = 'source'",
       [JSON.stringify({ streams: [...JSON.parse(manifest).streams, ...sessionStreams] })]);
     for (const [stream, key, data] of sessionRows) await record("owner-connection", stream, key, JSON.stringify(data));
+    await postgresQuery("UPDATE records SET deleted = TRUE WHERE record_key = 'deleted'");
     await assertChildDeclaredBrowsing(buildPostgresExploreTimelineDeps(person, true));
   } finally {
     (pool as unknown as { query: unknown }).query = originalQuery;

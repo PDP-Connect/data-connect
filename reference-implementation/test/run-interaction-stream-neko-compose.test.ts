@@ -16,7 +16,7 @@ const TOP_LEVEL_REGEX_13 = /NEKO_PASSWORD:\s*\$\{NEKO_PASSWORD:-neko\}/;
 const TOP_LEVEL_REGEX_14 = /PDPP_NEKO_SURFACE_CAP:\s*\$\{PDPP_NEKO_SURFACE_CAP:-1\}/;
 const TOP_LEVEL_REGEX_15 = /PDPP_CHATGPT_REMOTE_CDP_URL:/;
 const TOP_LEVEL_REGEX_16 = /web:[\s\S]*depends_on:[\s\S]*neko:[\s\S]*condition:\s*service_healthy/;
-const TOP_LEVEL_REGEX_17 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-59000\}:59000\/tcp"/;
+const TOP_LEVEL_REGEX_17 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-59000\}:\$\{NEKO_WEBRTC_PORT:-59000\}\/tcp"/;
 const TOP_LEVEL_REGEX_18 = /xwininfo -root -display/;
 const TOP_LEVEL_REGEX_19 = /PDPP_NEKO_BASE_URL=http:\/\/neko:8080\/neko/;
 const TOP_LEVEL_REGEX_20 = /PDPP_NEKO_PROXY_ALLOWED_HOSTS=neko:8080/;
@@ -40,7 +40,7 @@ const TOP_LEVEL_REGEX_37 = /SCREEN="\$\{NEKO_DESKTOP_SCREEN:-1440x900@30\}"/;
 const TOP_LEVEL_REGEX_38 = /WIDTH="\$\{SCREEN_WIDTH\}"/;
 const TOP_LEVEL_REGEX_39 = /HEIGHT="\$\{SCREEN_HEIGHT\}"/;
 const TOP_LEVEL_REGEX_40 = /xdotool search --onlyvisible --class RemoteBrowserApp/;
-const TOP_LEVEL_REGEX_41 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-59000\}:59000\/udp"/;
+const TOP_LEVEL_REGEX_41 = /neko:[\s\S]*ports:[\s\S]*"\$\{NEKO_WEBRTC_PORT:-59000\}:\$\{NEKO_WEBRTC_PORT:-59000\}\/udp"/;
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0

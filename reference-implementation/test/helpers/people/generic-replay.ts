@@ -1694,7 +1694,7 @@ function build(
 	if (template === "/_ref/access-endings/review") query = `action=revoke&grant_id=${A.app.grantId}`;
 	if (/^\/_ref\/app-history\/records$/.test(template)) query = `grant_ids=${A.app.grantId}`;
 	else if (/^\/_ref\/app-history/.test(template) || template === "/_ref/sync-history")
-		query = "first=2026-01-01&last=2026-12-31";
+		query = "first=2020-01-01&last=2099-01-01";
 	else if (template === "/_ref/sync-history/scheduled-waits") query = `connections=${A.connectionId}`;
 	else if (template === "/_ref/source-declaration")
 		query = `source=${encodeURIComponent(gmailManifest().source.id)}&connector_id=gmail`;

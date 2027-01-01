@@ -37,7 +37,7 @@ The published template uses:
 
 `core:latest` is the moving public image path: it advances only when a
 release becomes GitHub's Latest and always resolves to the same manifest as that release's version tag.
-Name a concrete immutable release tag instead (for example `core:1.5.1`) when a
+Name a concrete immutable release tag instead (for example `core:<version>`) when a
 template revision must be reproducible. Manual diagnostic images use
 `core:dispatch-sha-<rev>` and are separate from the release channel.
 

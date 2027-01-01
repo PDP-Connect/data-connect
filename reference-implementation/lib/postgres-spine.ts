@@ -1343,6 +1343,8 @@ export async function postgresOwnerFreshnessRuns(
   const person = postgresPersonConnectionFilter(scope, 5, "run_history.connector_instance_id");
   // Probe for one start or end as we walk the connection's newest-run index. A browser failure
   // only counts if the run started. Filtering by subqueries before ordering can probe every run.
+  // Check the connector when probing for evidence. Treating its id and the instance id as
+  // independent run filters underestimates the matches and can sort *after* probing them all.
   // The scope includes source-less ends (e.g. a restart), but only the source's own events advance
   // its time and sequence. All three aggregates see the same visible events of this connection.
   const sourceEvent = "e.source_kind = 'connector' AND e.source_id = $2";
@@ -1354,14 +1356,15 @@ export async function postgresOwnerFreshnessRuns(
        SELECT id, run_id, status, completed_at FROM run_history
        CROSS JOIN LATERAL (
          SELECT 1 FROM spine_events e
-         WHERE e.run_id = run_history.run_id AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[])
+         WHERE run_history.connector_id = $2 AND e.run_id = run_history.run_id
+           AND e.connector_instance_id = $1 AND e.event_type = ANY($6::text[])
            AND (run_history.status <> ALL($7::text[]) OR e.event_type = 'run.started')
          LIMIT 1
        ) started_or_ended
-       WHERE connector_instance_id = $1 AND connector_id = $2 AND completed_at IS NOT NULL
+       WHERE connector_instance_id = $1 AND completed_at IS NOT NULL
          AND run_id IS NOT NULL AND status = ANY($3::text[]) AND status <> 'skipped'
          AND ${person.sql}
-       ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $4
+       ORDER BY completed_at DESC, id DESC LIMIT $4
      ) h
      CROSS JOIN LATERAL (
        SELECT MAX(e.occurred_at) FILTER (WHERE ${sourceEvent}) AS last_at,

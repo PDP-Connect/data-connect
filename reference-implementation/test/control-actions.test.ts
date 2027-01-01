@@ -19,6 +19,7 @@ const TOP_LEVEL_REGEX_7 = /manual runs|background-safe|paused/;
  * runtime controller and schedule persistence that are not in this slice.
  */
 
+import { runWaitDiagnostics } from "./helpers/run-wait-diagnostics.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -277,11 +278,13 @@ async function withHarness(
 
 async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000): Promise<SpineTimelineBody> {
   const deadline = Date.now() + timeoutMs;
+  const diagnostic = runWaitDiagnostics();
   while (Date.now() < deadline) {
     // biome-ignore lint/performance/noAwaitInLoops: ordered test setup is intentionally sequential
     const { status, body } = await fetchJson<SpineTimelineBody>(
       `${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`
     );
+    diagnostic.observe(status, body);
     if (status === 200 && body && Array.isArray(body.data)) {
       // `terminal_status` is the window-independent answer, resolved from the
       // run's most-recent terminal event rather than from this page. It is
@@ -303,7 +306,7 @@ async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+  throw diagnostic.error(`Timed out waiting for run ${runId} to finish`);
 }
 
 async function waitForAttentionLifecycle(

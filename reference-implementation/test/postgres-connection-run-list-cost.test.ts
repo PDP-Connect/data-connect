@@ -293,18 +293,37 @@ test("one connection's runs are found by status without reading its whole histor
             [["2026-01-01T03:20:00.000Z",Number(own.rows[0]?.event_seq)]]);
         });
 
-        await t.test("stream freshness reads the events of a page once for its times and scope", async () => {
+        await t.test("stream freshness reads the events of a page once for its times and scope", async (pageTest) => {
           await postgresQuery(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, started_at, completed_at, actor_type)
             SELECT run_id, connector_instance_id, source_id, '{}'::jsonb, status, occurred_at, occurred_at, 'runtime'
             FROM spine_events WHERE connector_instance_id = $1 AND event_type = 'run.completed'`, [BUSY]);
           await runPostgresRunHistoryIndexMaintenance();
           await postgresQuery("ANALYZE run_history");
+          await assertPageReads(50);
+          // Instance and connector go together. With several connectors the planner can
+          // underestimate the matches and probe every run before sorting the first page.
+          await postgresQuery(`UPDATE run_history SET connector_id = 'other_' || (id % 12),
+            connector_instance_id = 'other_instance_' || (id % 12)
+            WHERE connector_instance_id = $1 AND run_id < 'busy_04501'`, [BUSY]);
+          pageTest.after(async () => {
+            await postgresQuery(`UPDATE run_history SET connector_instance_id = $1, connector_id = $2
+              WHERE run_id LIKE 'busy_%' AND connector_instance_id LIKE 'other_instance_%'`, [BUSY, CONNECTOR]);
+            await postgresQuery("ANALYZE run_history");
+          });
+          await postgresQuery("ANALYZE run_history");
+          await assertPageReads(500);
+        });
+
+        async function assertPageReads(limit: number) {
           const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
           const filters = { connectorInstanceId: BUSY, sourceId: CONNECTOR, sourceKind: "connector", status: "succeeded" };
-          const limit = 50;
+          const reference = await postgresQuery(`SELECT run_id FROM run_history
+            WHERE connector_instance_id = $1 AND connector_id = $2 AND status = 'succeeded' AND completed_at IS NOT NULL
+            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT $3`, [BUSY, CONNECTOR, limit]);
           const [read] = await capture("FROM run_history", async () => {
             const page = await postgresOwnerFreshnessRuns(person, filters, limit);
             assert.equal(page?.length, limit);
+            assert.deepEqual(page.map(row => row.run_id), reference.rows.map(row => row.run_id));
             assert.equal(page[0]?.run_id, "busy_06000");
             assert.deepEqual(page[0]?.run_scope, [{ name: STREAM }]);
           });
@@ -329,10 +348,11 @@ test("one connection's runs are found by status without reading its whole histor
             return rows + (node.Plans ?? []).reduce((n, child) => n + rowsRead(child, table), 0);
           }
           assert.equal(rowsRead(plan, "run_history"), limit);
+          assert.match(JSON.stringify(plan), /idx_pg_run_history_instance_completed/);
           const visited = rowsRead(plan, "spine_events");
           // One existence check plus the start and end per run. Separate scans for each timestamp read seven.
           assert.ok(visited >= 2 * limit && visited <= 3 * limit, `read ${visited} event rows for ${limit} runs`);
-        });
+        }
 
         await t.test("a status the connection never had is answered by the first page", async () => {
           const page = await runs(BUSY, { limit: 5, status: "cancelled" });

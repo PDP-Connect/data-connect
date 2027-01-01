@@ -863,7 +863,7 @@ function historyImportRows(): [id: string, run: string, status: string, at: stri
   const part = (applied: number) => JSON.stringify({ history_continuation: { applied, moved: true, slowedDown: false, streams: ["stream_x"] } });
   const [a, b, other] = HISTORY_IDS;
   return [
-    ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
+    ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n + n % 2), null, part(n)]),
     [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true,"recovery_streams":["stream_x"]}'],
     [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", CUT_FACTS],
     [a, "going", "running", at(HISTORY_IMPORT_ROWS + 2), null, null, "{}"],
@@ -876,13 +876,29 @@ const HISTORY_IMPORT_COLUMN_FACTS = [
   `UPDATE run_history SET connector_error_json = '{"message":"key refused"}' WHERE run_id = 'cut'`,
   `UPDATE run_history SET known_gaps_json = '${JSON.stringify([{ kind: "partial" }, SIGN_IN_GAP])}' WHERE run_id = 'details'`,
 ];
-async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
+async function assertHistoryImportRuns(store: SchedulerStore, backend: "sqlite" | "postgres"): Promise<void> {
   assert.ok(store.listHistoryImportRuns);
   const owner = scopeFor("owner_local");
   assert.deepEqual(await store.listHistoryImportRuns(owner, []), []);
-  const rows = await store.listHistoryImportRuns(owner, [...HISTORY_IDS]);
+  const ids = [...HISTORY_IDS, "cin_history_never_ran"];
+  const rows = await store.listHistoryImportRuns(owner, ids);
+  // End times are nondecreasing, including ties. The last five ticks did no work.
+  assert.deepEqual(await store.listHistoryImportRuns(owner, ids, "stored"), rows,
+    "the same visible runs and facts, including the id tie-breaker and a connection without runs");
   assert.deepEqual(rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[2]), [], "another person's runs are not read");
   assert.equal((await store.listHistoryImportRuns(scopeFor("another-person"), [...HISTORY_IDS])).filter((row) => row.connectorInstanceId === HISTORY_IDS[2]).length, 1);
+  // Reference order of the original server-wide window: newest N eligible ends,
+  // then returned oldest first. Include history without a current schedule.
+  const eligible = historyImportRows().filter(([, , status, , , , facts]) =>
+    status !== "running" && !JSON.parse(facts).recovery_only
+  ).sort((a, b) => String(a[4]).localeCompare(String(b[4])));
+  for (const limit of [1, 8, HISTORY_IMPORT_ROWS + 5, 500]) {
+    const recent = await store.listRunHistory(limit);
+    // SQLite getMany asks for one extra before the outer ascending order and drops the last.
+    // Compare with each backend's original window, including that difference on overflow.
+    const window = backend === "sqlite" ? eligible.slice(-limit - 1).slice(0, limit) : eligible.slice(-limit);
+    assert.deepEqual(recent.map(row => row.runId), window.map(row => row[1]));
+  }
   const first = rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[0]);
   assert.equal(first.length, HISTORY_IMPORT_ROWS, "bounded per connection");
   assert.deepEqual(
@@ -928,7 +944,7 @@ test("the runs that say whether an older history is still coming in are read new
     getDb().prepare(`INSERT INTO connector_instances (${OTHER_PERSONS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...OTHER_PERSONS_CONNECTION, OTHER_PERSONS_CONNECTION[6]);
     for (const [id, runId, status, at, done, reason, facts] of historyImportRows()) insert.run(id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts);
     for (const sql of HISTORY_IMPORT_COLUMN_FACTS) getDb().prepare(sql).run();
-    await assertHistoryImportRuns(store);
+    await assertHistoryImportRuns(store, "sqlite");
   });
 });
 
@@ -966,7 +982,12 @@ test("PostgreSQL reads the same runs for an older history still coming in", { sk
       await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, failure_reason, facts_json, scheduler_managed) VALUES ($1, $2, $3, '{}', $4, $5, $6, $7, $8, true)", [id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts]);
     }
     for (const sql of HISTORY_IMPORT_COLUMN_FACTS) await postgresQuery(sql);
-    await assertHistoryImportRuns(createPostgresSchedulerStore());
+    const store = createPostgresSchedulerStore();
+    await assertHistoryImportRuns(store, "postgres");
+    const before = await store.listRunHistory(8);
+    await runPostgresRunHistoryIndexMaintenance();
+    await assertHistoryImportRuns(store, "postgres");
+    assert.deepEqual(await store.listRunHistory(8), before, "building the source index preserves every returned column");
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [[...HISTORY_IDS]]);
     await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = $1", [HISTORY_IDS[2]]);

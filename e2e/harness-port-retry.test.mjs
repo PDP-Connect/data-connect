@@ -58,3 +58,51 @@ test("no fourth attempt after repeated listener collisions", async () => {
   }), error => error === failure)
   assert.equal(attempts, 3)
 })
+
+test("a two-port fixture uses fresh addresses after a confirmed owned collision", async t => {
+  const { startPortPair } = await import("../scripts/retry-port-startup.mjs")
+  const held = createServer()
+  held.listen(0, "127.0.0.1")
+  await once(held,"listening")
+  t.after(()=>new Promise(resolve=>held.close(resolve)))
+  const guesses=[held.address().port]
+  const used=new Set(guesses)
+  const allocate=async()=>{
+    if(guesses.length) return guesses.shift()
+    for (;;) {
+      const probe=createServer()
+      probe.listen(0,"127.0.0.1")
+      await once(probe,"listening")
+      const port=probe.address().port
+      await new Promise(resolve=>probe.close(resolve))
+      if(!used.has(port)) {used.add(port);return port}
+    }
+  }
+  const pairs=[]
+  const started=await startPortPair({
+    allocate,
+    start:async pair=>{
+      pairs.push(pair)
+      const server=createServer()
+      server.listen(pair.asPort,"127.0.0.1")
+      await once(server,"listening")
+      return server
+    },
+    cleanupConfirmed:()=>true, // failed bind opened no owned listener
+  })
+  t.after(()=>new Promise(resolve=>started.close(resolve)))
+  assert.equal(pairs.length,2)
+  assert.equal(new Set(pairs.flatMap(p=>[p.asPort,p.rsPort])).size,4)
+  assert.notEqual(started.address().port,held.address().port)
+})
+
+test("an unconfirmed startup cleanup or other failure is never retried", async ()=>{
+  const { startPortPair }=await import("../scripts/retry-port-startup.mjs")
+  for(const code of ["EADDRINUSE","EACCES"]){
+    let attempts=0
+    const error=Object.assign(new Error("synthetic startup failure"),{code})
+    await assert.rejects(startPortPair({allocate:()=>1+attempts,start:async()=>{attempts++;throw error},
+      cleanupConfirmed:()=>false}),caught=>caught===error)
+    assert.equal(attempts,1)
+  }
+})

@@ -762,8 +762,8 @@ packages:
   tar-stream@3.2.2:
     resolution: {integrity: sha512-+8NeqHRjQWH9nYlwo2gamAMImZCVzI4UoEgDpWorBt9OEfppiZn+uSkskzQKPWIZyji/C8fpWO7u69G0DX0tbg==}
 
-  tar@8.2.0:
-    resolution: {integrity: sha512-vxGfN5kBxjZVoLlDE+kbbPdhK1rwJNuY4mnltxJwXEaaxm4lxL6NfAmPdZtfPfSFnzfx61PRypIhthZrjI+U8g==}
+  tar@8.2.3:
+    resolution: {integrity: sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==}
     engines: {node: '>=22'}
 
   teex@1.0.1:
@@ -986,7 +986,7 @@ snapshots:
       resolve: 1.22.11
       resolve.exports: 2.0.3
       stream-meter: 1.0.4
-      tar: 8.2.0
+      tar: 8.2.3
       tinyglobby: 0.2.15
       unzipper: 0.12.5
     transitivePeerDependencies:
@@ -1357,7 +1357,7 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
-  tar@8.2.0: {}
+  tar@8.2.3: {}
 
   teex@1.0.1:
     dependencies:

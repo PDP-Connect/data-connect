@@ -1195,9 +1195,9 @@ export async function executeExploreTimeline(
         })
       : allPartitions;
 
-  // Per-partition fetch size: pull enough to have good merge candidates.
-  // Fetch limit+1 per partition so we can detect has_more.
-  const fetchSize = Math.max(limit, 10);
+  // The merge only needs a head from each stream. Share the first page
+  // across streams, then refill only the ones that supplied a row.
+  const initialSize = Math.ceil(limit / Math.max(1, activePartitions.length));
 
   const buckets: PartitionBucket[] = activePartitions.map((partition) => {
     const key = `${partition.connectorId}\0${partition.stream}`;
@@ -1215,7 +1215,7 @@ export async function executeExploreTimeline(
   // carried in the cursor) so future-dated rows (e.g. YNAB future budget months)
   // never dominate the newest-first feed above today, and the split stays consistent
   // across every page. See CompositeCursorPayload.nowCeiling.
-  await Promise.all(buckets.map((b) => refillBucket(b, snapshotSeq, fetchSize, deps, nowCeiling, direction)));
+  await Promise.all(buckets.map((b) => refillBucket(b, snapshotSeq, initialSize, deps, nowCeiling, direction)));
 
   // ── Phase 3: k-way merge ────────────────────────────────────────────────
   //
@@ -1239,7 +1239,7 @@ export async function executeExploreTimeline(
         // This is the sequential refill path: we exhaust the previous batch
         // before fetching the next one for this bucket.
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-        await refillBucket(bucket, snapshotSeq, fetchSize, deps, nowCeiling, direction);
+        await refillBucket(bucket, snapshotSeq, limit - emitted.length, deps, nowCeiling, direction);
       }
       if (bucket.buffer.length === 0) {
         // Truly exhausted.

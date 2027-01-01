@@ -17,6 +17,7 @@
  *   - contract validator knows the new operation
  */
 
+import { runWaitDiagnostics } from "./helpers/run-wait-diagnostics.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,9 +129,11 @@ async function waitForPendingInteraction(asUrl: string, runId: string, timeoutMs
 
 async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000): Promise<TimelineBody> {
   const deadline = Date.now() + timeoutMs;
+  const diagnostic = runWaitDiagnostics();
   while (Date.now() < deadline) {
     // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
     const { status, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`);
+    diagnostic.observe(status, body);
     const timeline = body as TimelineBody;
     if (status === 200 && Array.isArray(timeline.data)) {
       const terminal = timeline.data.find(
@@ -142,7 +145,7 @@ async function waitForRunTerminal(asUrl: string, runId: string, timeoutMs = 5000
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+  throw diagnostic.error(`Timed out waiting for run ${runId} to finish`);
 }
 
 // Build a connector that echoes the INTERACTION_RESPONSE it receives back
