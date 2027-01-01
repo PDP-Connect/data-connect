@@ -109,19 +109,23 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   });
   const { loadOptionalExtra } = await import("../../lib/saved-extra.ts");
   const optional = { setup: { credential_capture: { required: false } } };
-  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_saved"), { label: "Backup", reason: "Older records.", saved: true });
-  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty"), { label: "Backup", reason: "Older records.", saved: false });
-  assert.equal(await loadOptionalExtra(optional, "sign-in", "cin_saved"), null);
-  assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved"), null);
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_saved", {}), { label: "Backup", reason: "Older records.", saved: true });
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_empty", {}), { label: "Backup", reason: "Older records.", saved: false });
+  assert.equal(await loadOptionalExtra(optional, "sign-in", "cin_saved", {}), null);
+  assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved", {}), null);
   // Signed in at the service itself: the extra would take the place of that sign-in.
-  assert.equal(await loadOptionalExtra(optional, "extra", "cin_saved", "provider_auth_account"), null);
-  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_imported"), {
+  assert.equal(await loadOptionalExtra(optional, "extra", "cin_saved", { source_binding_kind: "provider_auth_account" }), null);
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_imported", {}), {
     label: "Backup", reason: "Older records.", saved: true,
     folder: { label: "Add the folder that goes with this file", unfinished: null },
   });
   // While the file is still being read, the folder is already linked, as the next part.
-  assert.deepEqual((await loadOptionalExtra(optional, "extra", "cin_reading"))?.folder, {
+  assert.deepEqual((await loadOptionalExtra(optional, "extra", "cin_reading", {}))?.folder, {
     label: "Add the folder that goes with this file", unfinished: null, next: true,
   });
   assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_imported", "cin_reading"]);
+  // A source that was removed or never finished setup, or that could not be read, is not given the folder link.
+  for (const source of [{ revoked_at: "2026-12-01T00:00:00Z" }, { status: "revoked" }, { source_visibility: "setup_failed" }, undefined]) {
+    assert.equal((await loadOptionalExtra(optional, "extra", "cin_imported", source as never))?.folder, undefined, JSON.stringify(source));
+  }
 });
