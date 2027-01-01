@@ -622,7 +622,7 @@ function isSourceSettingsUnavailable(error: unknown): boolean {
 /** The page's data with the optional extra, which the technical page does not show and so does not read. */
 export async function loadSourcePageModel(routeId: string, explicitConnectionId?: string | null): Promise<ConnectorPageModel> {
   const model = await loadConnectorPageModel(routeId, explicitConnectionId);
-  return { ...model, optionalExtra: await loadOptionalExtra(model.manifest, model.connectorId, model.connectorInstanceId ?? model.connectionId, model.sourceBindingKind) };
+  return { ...model, optionalExtra: await loadOptionalExtra(model.manifest, model.connectorId, model.connectorInstanceId ?? model.connectionId, model.source) };
 }
 
 export async function loadConnectorPageModel(
@@ -973,7 +973,7 @@ export function ConnectorPageView({
     ].filter(Boolean).join(" ") || extraCopy.storage,
   } : null;
   // An extra is a setting, always under Manage. One nobody added yet is offered beside the records it would add to as well.
-  const addImportFolder = !archived && !revoked && optionalExtra?.folder && storedCredentialUpdateHref
+  const addImportFolder = optionalExtra?.folder && storedCredentialUpdateHref
     ? { href: storedCredentialUpdateHref + "&import_step=folder", ...optionalExtra.folder }
     : null;
   const offerExtraEarly = optionalExtra?.saved === false && !neverConnected && !archived && !revoked && !setupFailed;

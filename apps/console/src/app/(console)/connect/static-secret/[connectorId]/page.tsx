@@ -6,6 +6,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { KeyConnectBody } from "../../../sources/add/connect-bodies.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { getStaticSecretSetup, RefNotFoundError } from "../../../lib/ref-client.ts";
+import { findFolderSource, pageLinksFolder } from "../../../lib/saved-extra.ts";
 import { createStaticSecretConnectionAction, replaceStaticSecretCredentialAction } from "./actions.ts";
 import { ConnectionFileUploadForm } from "./connection-file-upload-form.tsx";
 import { readImportStep } from "./import-journey.ts";
@@ -44,6 +45,8 @@ export default async function StaticSecretConnectPage({
   const isDraftRetryMode = Boolean(connectionId && firstValue(resolvedSearchParams.draft_retry) === "1");
   const isReplaceMode = Boolean(connectionId && !isDraftRetryMode);
   const context = await loadServiceContext(setup.connector_id, setup.display_name);
+  const linkedFromSource = Boolean(setup.file_upload?.folder_selection) &&
+    pageLinksFolder(setup.credential_capture, connectionId ? await findFolderSource(connectionId) : {});
   // After a validation failure the action redirects back here with the non-secret
   // field values as `field_<name>`; the secret field is never round-tripped.
   const fields = setup.credential_capture.fields.map((field) => ({
@@ -80,8 +83,7 @@ export default async function StaticSecretConnectPage({
             displayName={displayNameParam}
             fields={fields.filter((field) => field.name !== setup.file_upload?.directory_field)}
             initialStep={readImportStep(firstValue(resolvedSearchParams.import_step))}
-            // Only a source whose key is an extra links to its folder step from its own page.
-            linkedFromSource={setup.credential_capture.required === false}
+            linkedFromSource={linkedFromSource}
             setup={setup.file_upload}
             title={setup.credential_capture.label}
             skip={createStaticSecretConnectionAction}

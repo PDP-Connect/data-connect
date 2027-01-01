@@ -25,6 +25,7 @@ import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-
 const START_REQUEST_MS = 20_000;
 const START_STATUS_MS = 8000;
 const ADDED_READ_MS = 30_000;
+const ADDED_READ_FAILURES = 3;
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
 interface FileProgress {
@@ -316,6 +317,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     if (!runId || paused) return;
     const abort = new AbortController();
     let timer: number | undefined;
+    let failures = 0;
     async function read(id: string) {
       try {
         const timeline = await request<{ data?: SpineEvent[]; truncated?: boolean; next_cursor?: string | null }>(
@@ -325,8 +327,11 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         if (!abort.signal.aborted) setAdded({ runId: id, count: kinds?.reduce((sum, kind) => sum + kind.count, 0) ?? null });
         // A run only grows, so a run too long to read now stays too long.
         if (!whole) return;
+        failures = 0;
       } catch {
-        // Keep the last count; the next read may succeed.
+        // Keep the last count; the next read may succeed, unless they keep failing.
+        failures += 1;
+        if (failures >= ADDED_READ_FAILURES) return;
       }
       if (!abort.signal.aborted) timer = window.setTimeout(() => { void read(id); }, ADDED_READ_MS);
     }

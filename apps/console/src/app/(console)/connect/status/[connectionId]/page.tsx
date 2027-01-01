@@ -24,7 +24,7 @@ import { getArrivedSoFar, getRunProgress } from "../../../lib/run-progress.ts";
 import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
-import { loadOptionalExtra } from "../../../lib/saved-extra.ts";
+import { findFolderSource, loadOptionalExtra } from "../../../lib/saved-extra.ts";
 import { readServerData } from "../../../lib/server-read.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
 import { folderLinkWords } from "../../../sources/add/connect-copy.ts";
@@ -236,7 +236,7 @@ export default async function ConnectionSetupStatusPage({
     facts.kinds?.length || facts.arrivedSoFar?.length ? appsThatRead(readRegistrations, status.connection_id) : null,
     mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
     // A first import stays on this page, so the folder that goes with it is linked from here too.
-    loadOptionalExtra(manifest, status.connector_id, status.connection_id),
+    findFolderSource(status.connection_id).then((source) => loadOptionalExtra(manifest, status.connector_id, status.connection_id, source)),
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;

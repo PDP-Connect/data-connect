@@ -141,6 +141,12 @@ function ComputerInstructions({ method, address, share, back }: { method: Method
   );
 }
 
+/** Whether the words give this name or ending on its own, not as a piece of a longer one. */
+function namesFile(words: string | null | undefined, name: string): boolean {
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`(?<![\\w.-])${literal}(?![\\w-]|\\.\\w)`, "iu").test(words ?? "");
+}
+
 type ImportFormProps = {
   /** The source's own page links to the folder step. */
   readonly linkedFromSource?: boolean;
@@ -189,6 +195,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const [replacementFor, setReplacementFor] = useState(readReplacementFor);
   const [correctCurrent, setCorrectCurrent] = useState(false);
   const [confirmedKey, setConfirmedKey] = useState(false);
+  // A key typed here was let go after a save, so asking for it is asking again.
+  const [keyLetGo, setKeyLetGo] = useState(false);
   const chooser = useRef<AbortController | null>(null);
   const folderBase = useRef<string | undefined>(undefined);
   const folderInput = "connection-upload-folder";
@@ -309,6 +317,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
 
   function clearAfterSaving(saved: boolean | undefined) {
     if (!saved) return;
+    if (Object.values(values).some(Boolean)) setKeyLetGo(true);
     setValues({});
     setFile(null);
     setFilePickerKey((key) => key + 1);
@@ -458,15 +467,15 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     );
   }
 
-  /** What the connector says about the file, and the name to look for when those words leave it out. */
+  /** What the connector says about the file, and the names to look for when those words leave one out. */
   function fileWords() {
-    const names = setup.accepted_file_names.length ? setup.accepted_file_names : setup.accepted_file_extensions;
-    const said = !names.length || names.some((name) => setup.help_text?.includes(name));
+    const { accepted_file_names: names, accepted_file_extensions: endings } = setup;
+    const said = [...names, ...endings].every((name) => namesFile(setup.help_text, name));
+    const parts = [names.length ? "is named " + names.join(" or ") : null, endings.length ? "ends in " + endings.join(" or ") : null].filter(Boolean);
     return (
       <>
         <Paragraphs text={setup.help_text} />
-        {said ? null : <p className="[overflow-wrap:anywhere]">{setup.accepted_file_names.length ? "The file is named " : "The file name ends in "}
-          {names.join(" or ")}.</p>}
+        {said ? null : <p className="[overflow-wrap:anywhere]">{names.length ? "The file " + parts.join(", or its name ") : "The file name " + parts[0]}.</p>}
       </>
     );
   }
@@ -487,6 +496,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
         </div>
       </Disclosure>
     );
+  }
+
+  /** The key's own words, wherever it is asked for away from its step. */
+  function keyWords() {
+    return fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />);
   }
 
   function skipImport() {
@@ -636,7 +650,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             <p>The file is uploaded already. {singleField ? "Check your " + label?.toLowerCase() + " and try again." : "Check them and try again."}</p>
           </>
         ) : <p>{fileUploadCopy.uploaded}</p>}
-        {savedDetails ? null : <UploadFields fields={fields} values={values} change={valueChange} />}
+        {savedDetails ? null : <>{keyWords()}<UploadFields fields={fields} values={values} change={valueChange} /></>}
         <div><Button disabled={(!savedDetails && !haveDetails) || transfer.busy} onClick={() => void transfer.submit([], savedDetails ? null : fieldValues(), correction).then((saved) => {
           clearAfterSaving(saved);
           if (saved) setCorrectCurrent(false);
@@ -779,7 +793,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             {keyStep && primary ? (
               <section className="rr-g-stack">
                 <StepHeading label={primary.label} number={1} />
-                {fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
+                {keyWords()}
                 <UploadFields fields={fields} values={values} change={valueChange} />
                 <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>
                 <div><Button disabled={!haveDetails} onClick={() => { setConfirmedKey(true); goTo(methods.primary.length ? 0 : "file"); }} size="large">Next</Button></div>
@@ -817,11 +831,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                   {fileChooser()}
                   {primary && !confirmedKey ? (
                     <>
-                      {ownKeyStep || state === "uploading"
+                      {state === "uploading" || keyLetGo
                         ? <p>Enter your {singleField ? primary.label.toLowerCase() : "details"} again. This page doesn’t keep {singleField ? "it" : "them"} until you import.</p>
-                        : fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
+                        : null}
+                      {keyWords()}
                       <UploadFields fields={fields} values={values} change={valueChange} />
-                      {ownKeyStep ? null : <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>}
+                      <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>
                     </>
                   ) : null}
                   <div><Button disabled={!fileAllowed || !haveDetails || transfer.busy} size="large" tone={fileAllowed ? "filled" : "outlined"} type="submit">{state === "uploading" && fileAllowed ? "Go on" : "Import"}</Button></div>

@@ -13,6 +13,7 @@ test("the setup status page of a first import links to the folder that comes nex
   const rsUrl = new URL("../app/(console)/lib/rs-client.ts", import.meta.url).href;
   const ref = await import("../app/(console)/lib/ref-client.ts");
   const rs = await import("../app/(console)/lib/rs-client.ts");
+  let listed: Record<string, unknown> = { connection_id: "connection" };
   t.mock.module(refUrl, { namedExports: {
     ...ref,
     getConnectionSetupStatus: async () => ({
@@ -22,7 +23,7 @@ test("the setup status page of a first import links to the folder that comes nex
     }),
     getRunStatus: async () => ({ status: "running", started_at: "2026-12-07T06:00:00Z", completed_at: null }),
     getRunTimeline: async () => ({ events: [], truncated: false }),
-    listConnectorSummaries: async () => ({ data: [] }),
+    listConnectorSummaries: async () => ({ data: [listed] }),
     getStaticSecretSetupIfAny: async () => ({
       credential_capture: { label: "Archive", sign_in: false },
       file_upload: { folder_selection: true, acquisition_methods: [{ label: "2. Add attachments", posture: "secondary" }] },
@@ -52,6 +53,14 @@ test("the setup status page of a first import links to the folder that comes nex
     assert.equal(row.props.href, "/connect/static-secret/fixture?connection_id=connection&import_step=folder");
     assert.equal(row.props.name, "Add attachments");
     assert.equal(row.props.second, "Next, when this part is done.");
+
+    // A removed source has no folder step to go to.
+    listed = { connection_id: "connection", revoked_at: "2026-12-01T00:00:00Z" };
+    const removed = await Page({ params: Promise.resolve({ connectionId: "connection" }), searchParams: Promise.resolve({}) });
+    const removedBody = React.Children.toArray(removed.props.children).find(
+      (child): child is typeof body => React.isValidElement(child) && child.type === FirstSyncBody,
+    );
+    assert.equal(React.Children.toArray(removedBody?.props.below.props.children).length, 1);
   } finally {
     if (previous) Object.defineProperty(globalThis, "React", previous);
     else Reflect.deleteProperty(globalThis, "React");
