@@ -61,6 +61,13 @@ async function change(sql: string, args: (string | null)[]): Promise<boolean> {
   return execDynamicSqlAcknowledged(sql, args).changes > 0;
 }
 
+/** Whether a source holds any record that was not deleted. */
+export async function sourceHasLiveRecords(scope: SystemScope, connectorInstanceId: string): Promise<boolean> {
+  requireSystemScope(scope);
+  const sql = "SELECT 1 AS live FROM records WHERE connector_instance_id = ? AND NOT deleted LIMIT 1";
+  return (await rows(sql, [connectorInstanceId])).length > 0;
+}
+
 const RETRYABLE = `(
   (expires_at <= ? AND NOT EXISTS (
     SELECT 1 FROM run_history rh WHERE rh.run_id = manual_import_sets.run_id
@@ -109,6 +116,15 @@ export async function releaseAllRetryableImportSets(scope: SystemScope, now = ne
     "SELECT set_id FROM manual_import_sets WHERE released = 1 AND cleaned = 0 LIMIT 100",
     []
   );
+}
+
+/**
+ * Releases the sets that were claimed and not yet added to a source, for a server that starts: the one that claimed them
+ * is gone. Otherwise the same files stay refused until the claim expires. The retention sweep removes what they left.
+ */
+export async function releaseUnattachedImportSets(scope: SystemScope): Promise<void> {
+  requireSystemScope(scope);
+  await change("UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND connection_id IS NULL", []);
 }
 
 export async function markManualImportSetCleaned(scope: PersonScope, id: string): Promise<void> {

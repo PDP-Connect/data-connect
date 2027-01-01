@@ -17,7 +17,9 @@
 import type { QueryResultRow } from "pg";
 
 import { iterate, referenceQueries } from "../lib/db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { postgresVisitInPages } from "./postgres-records.ts";
+import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { visitInTurns } from "./read-turns.ts";
 
 /**
  * A single row as returned by `listRowsForAggregation`.
@@ -30,61 +32,62 @@ export interface AggregationRow {
   record_key: string;
 }
 
-interface AggregationDatabaseRow extends QueryResultRow {
-  record_json: unknown;
-  record_key: string;
-}
+interface AggregationDatabaseRow extends AggregationRow, QueryResultRow {}
 
 /**
  * Minimal storage interface for aggregation reads.
  *
- * `listRowsForAggregation` returns every non-deleted row for the given
+ * `listRowsForAggregation` gives `visit` every non-deleted row for the given
  * connector instance + stream, ordered by record_key ascending. `record_json`
- * must be a string. The returned value is iterable so SQLite can preserve its
- * existing lazy iterator behavior while Postgres can return its materialized
- * row array.
+ * must be a string. It reads in short turns with other requests in between, and
+ * stops when the app that asked has gone. Postgres reads one snapshot. SQLite
+ * takes saves in between: a record that stays is visited once, and a record saved
+ * or deleted during the read may be visited or not.
  */
 export interface StorageBackend {
-  listRowsForAggregation: (params: {
-    connectorInstanceId: string;
-    stream: string;
-  }) => Promise<Iterable<AggregationRow>>;
+  listRowsForAggregation: (
+    params: { connectorInstanceId: string; stream: string },
+    visit: (row: AggregationRow) => void
+  ) => Promise<void>;
 }
 
 /**
- * Postgres adapter — wraps the existing dialect-specific query verbatim.
+ * Postgres adapter: one page of rows for each statement.
  */
 function createPostgresStorageBackend(): StorageBackend {
   return {
-    async listRowsForAggregation({ connectorInstanceId, stream }) {
-      const result = await postgresQuery<AggregationDatabaseRow>(
-        `SELECT record_key, record_json::text AS record_json
+    listRowsForAggregation({ connectorInstanceId, stream }, visit) {
+      const page = `SELECT record_key, record_json::text AS record_json
            FROM records
           WHERE connector_instance_id = $1
             AND stream = $2
             AND deleted = FALSE
-          ORDER BY record_key ASC`,
-        [connectorInstanceId, stream]
+            AND ($3::text IS NULL OR record_key > $3)
+          ORDER BY record_key ASC
+          LIMIT $4`;
+      return postgresVisitInPages(
+        (client, after, limit) => client.query<AggregationDatabaseRow>(page, [connectorInstanceId, stream, after, limit]),
+        visit
       );
-      return result.rows.map((row) => ({
-        record_json: typeof row.record_json === "string" ? row.record_json : JSON.stringify(row.record_json),
-        record_key: row.record_key,
-      }));
     },
   };
 }
 
 /**
- * SQLite adapter — wraps the existing iterate() call verbatim.
+ * SQLite adapter: the registered query, started again at the last key for each turn.
  */
 function createSqliteStorageBackend(): StorageBackend {
   return {
-    listRowsForAggregation({ connectorInstanceId, stream }) {
-      return Promise.resolve(
-        iterate<AggregationRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
-          connectorInstanceId,
-          stream,
-        ])
+    listRowsForAggregation({ connectorInstanceId, stream }, visit) {
+      return visitInTurns<AggregationRow, string>(
+        (last) =>
+          iterate<AggregationRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
+            connectorInstanceId,
+            stream,
+            last ?? "",
+          ]),
+        (row) => row.record_key,
+        visit
       );
     },
   };

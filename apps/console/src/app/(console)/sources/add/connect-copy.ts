@@ -114,6 +114,8 @@ export const fileCopy = {
   checkFirst: "Check the file first",
   checkAgain: "Check the file again",
   checkInterrupted: "The file check could not finish.",
+  importInterrupted: "The import was interrupted.",
+  importInterruptedNext: "Your file is still selected. Import it again.",
   checkInterruptedNext: "Your file is still selected. Check it again when the connection is back.",
   alreadyImported: "This export was already imported.",
   contentsNotChecked: (label: string) => `Expected: ${label}. DataConnect reads what is in the file when you import it.`,

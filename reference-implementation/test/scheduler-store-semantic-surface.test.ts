@@ -857,7 +857,7 @@ const OTHER_PERSONS_CONNECTION = [HISTORY_IDS[2], "another-person", SEMANTIC_CON
 const OTHER_PERSONS_COLUMNS = "connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at";
 const UNANSWERED_GAP = { kind: "interaction_required", reason: "interaction_timeout" };
 const SIGN_IN_GAP = { kind: "auth", recovery_hint: { action: "refresh_credentials" } };
-const CUT_FACTS = JSON.stringify({ asked_unanswered: true, ended_by: "crash", known_gaps: [{ kind: "partial" }, UNANSWERED_GAP, SIGN_IN_GAP, "text"] });
+const CUT_FACTS = JSON.stringify({ asked_unanswered: true, checkpoint_commit_status: "partially_committed", ended_by: "crash", known_gaps: [{ kind: "partial" }, UNANSWERED_GAP, SIGN_IN_GAP, "text"] });
 function historyImportRows(): [id: string, run: string, status: string, at: string, done: string | null, reason: string | null, facts: string][] {
   const at = (n: number) => new Date(Date.parse("2026-11-24T12:00:00.000Z") + n * 60_000).toISOString();
   const part = (applied: number) => JSON.stringify({ history_continuation: { applied, moved: true, slowedDown: false, streams: ["stream_x"] } });
@@ -900,6 +900,7 @@ async function assertHistoryImportRuns(store: SchedulerStore, backend: "sqlite" 
     assert.deepEqual(recent.map(row => row.runId), window.map(row => row[1]));
   }
   const first = rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[0]);
+  assert.deepEqual(first.slice(0, 3).map((row) => row.commitStatus), [null, "partially_committed", null], "whether a run saved its place");
   assert.equal(first.length, HISTORY_IMPORT_ROWS, "bounded per connection");
   assert.deepEqual(
     first.slice(0, 4).map((row) => [row.status, row.terminalReason, row.recoveryOnly, row.askedPerson, row.continuation]),

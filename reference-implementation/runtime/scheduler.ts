@@ -101,6 +101,11 @@ export interface SchedulerStats {
 export interface Scheduler {
   getHistory: () => RunRecord[];
   getStats: () => SchedulerStats;
+  /**
+   * Takes over a run that the scheduler before this one started and that ended only now, so that the source's next sync
+   * and its failures in a row count from it. The run is already stored.
+   */
+  noteRunEnded: (record: RunRecord) => void;
   start: () => void;
   /**
    * Replaces this scheduler with another over the same schedules: stops
@@ -568,6 +573,16 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     onRunComplete(record);
     return record;
+  }
+
+  function noteRunEnded(record: RunRecord): void {
+    if (record.status === "skipped") {
+      return;
+    }
+    remember(record);
+    const ended = Date.parse(record.completedAt);
+    const times = record.recoveryOnly ? runtime.lastRecoveryTime : runtime.lastRunTime;
+    times.set(record.connectorInstanceId || record.connectorId, Number.isNaN(ended) ? Date.now() : ended);
   }
 
   async function recordAndNotifyAwaited(record: RunRecord): Promise<RunRecord> {
@@ -1300,7 +1315,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return stats;
   }
 
-  return { getHistory, getStats, retire, start, stop };
+  return { getHistory, getStats, noteRunEnded, retire, start, stop };
 }
 
 // ─── Observations for the post-experiment memo ──────────────────────────────

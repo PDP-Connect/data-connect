@@ -81,7 +81,7 @@ export function historyRunDayItems({
     )
       latest.set(row.connection_id, row)
   const dated = rows.map(row => ({ row, day: personDayWindow(row.at, zone)?.day ?? "" }))
-  const days = [...new Set(dated.map(item => item.day))]
+  const days = [...new Set([...dated.map(item => item.day), ...more.map(item => item.day)])]
     .sort()
     .reverse()
   const dayHref = (day: string, connection_id: string) =>

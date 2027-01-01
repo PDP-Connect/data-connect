@@ -53,6 +53,19 @@ function record(
   };
 }
 
+test("a failure from a clock that ran ahead is passed over, and the ones before it still count", () => {
+  const now = Date.parse("2026-05-16T00:00:00.000Z");
+  const failedAt = (ms: number) =>
+    failedRun({ completedAt: new Date(ms).toISOString(), startedAt: new Date(ms).toISOString(), terminalReason: "connector_reported_failed" });
+  const ahead = Array.from({ length: 7 }, (_, n) => failedAt(now + (400 + n) * 24 * 60 * 60_000));
+  const count = (history: RunRecord[], lastSuccessAtMs: number | null = null) =>
+    computeNextRunWithBackoff(history, BASE_INTERVAL_MS, now, { lastSuccessAtMs, nowMs: now }).consecutiveFailures;
+  assert.equal(count(ahead, now - 1000), 0);
+  assert.equal(count([failedAt(now - 3000), failedAt(now - 2000), ...ahead]), 2);
+  assert.equal(count([failedAt(now - 2000), ...ahead, failedAt(now - 1000)]), 2);
+  assert.equal(count([failedAt(now + 60_000)]), 1, "a clock a little ahead is no wrong clock");
+});
+
 function failedRun(
   reasonOverrides: Partial<Omit<RunRecord, "connectorError">> & { connectorError?: TestConnectorError } = {}
 ): RunRecord {

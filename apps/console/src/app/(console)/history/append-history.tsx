@@ -25,7 +25,7 @@ export function historyStartLabel(day: string, language: string, now = Date.now(
   // leaves out the year when the day falls in the reader's current year, taken in the reader's zone.
   return `History starts ${personDayHeading(day,language,personDay(now,zone).slice(0,4))}.`;
 }
-export function AppendHistory({ initial, load, label }: { initial: HistoryPageChunk; load?: (cursor: string)=>Promise<HistoryPageChunk>; label: "Earlier" | "Show more" }) {
+export function AppendHistory({ initial, load, label, empty }: { empty?: ReactNode; initial: HistoryPageChunk; load?: (cursor: string)=>Promise<HistoryPageChunk>; label: "Earlier" | "Show more" }) {
   const [pages,setPages]=useState<(HistoryPageChunk & {key:string})[]>([]);
   const [busy,setBusy]=useState(false);const [error,setError]=useState(false);
   const [previousInitial, setPreviousInitial] = useState(initial);
@@ -50,6 +50,7 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
     <>
       {initial.notice ?? pages.find(page => page.notice)?.notice}
       {merged.items.map(item => <Fragment key={item.key}>{draw(item.content)}</Fragment>)}
+      {!merged.items.length && !last.next && !busy && !error ? empty : null}
       {error ? <p role="alert">Couldn’t load more history.</p> : null}
       {last?.next && load ? (
         <div>

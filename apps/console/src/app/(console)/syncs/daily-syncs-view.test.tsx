@@ -102,3 +102,20 @@ test("a running sync is listed once, under Now, and not again in its day", async
   const unread = renderToStaticMarkup(createElement(DailySyncsView, { language: "en-US", nowUnread: true, offset: 0, rows: [base], runs, sources: model.sources }));
   assert.equal(unread.match(/href="\/sync-history\/live-run"/g)?.length, 1, "when the running list could not be read, the day's row is the only place it shows");
 });
+
+test("an empty filtered page with older days does not declare no match yet",async()=>{
+  const {DailySyncsView}=await import("./daily-syncs-view.tsx"),{model}=fixture();
+  const props={language:"en-US",rows:[],sources:model.sources,offset:0,params:{date:"2020-01-02",only_problems:"true"}};
+  const available=renderToStaticMarkup(createElement(DailySyncsView,{...props,beforeDay:"2020-01-01",loadMore:async()=>({items:[],next:null})}));
+  assert.match(available,/Show earlier days/);assert.doesNotMatch(available,/Nothing matches|Nothing has synced yet/);
+  const dateOnly=renderToStaticMarkup(createElement(DailySyncsView,{...props,params:{date:"2020-01-02"}}));
+  assert.match(dateOnly,/Nothing matches/);assert.doesNotMatch(dateOnly,/Nothing has synced yet/);
+});
+
+test("an older partial day stays reachable even when all visible rows were filtered out",async()=>{
+  const {historyRunDayItems}=await import("./history-runs.tsx"),{model}=fixture(),source=model.sources[0]!;
+  const items=historyRunDayItems({rows:[],more:[{day:"2020-01-02",connection_id:source.id}],sources:model.sources,offset:0,language:"en-US"});
+  assert.equal(items.length,1);
+  const html=renderToStaticMarkup(items[0]!.content);
+  assert.match(html,/All .* syncs/);assert.match(html,/\/sync-history\/day\?day=2020-01-02/);
+});

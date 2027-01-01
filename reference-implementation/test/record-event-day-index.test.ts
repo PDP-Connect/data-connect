@@ -165,7 +165,7 @@ test("SQLite ranges retain records while repair is pending, after repair, and af
   const app = await pages(appGrant);
   checkCounts(legacy, app);
   assert.ok(countScan);
-  const before = db.prepare(countScan).all(binding.id, STREAM).length;
+  const before = db.prepare(countScan).all(binding.id, STREAM, "").length;
   assert.equal(before, HISTORY + specimens.length + 1);
   assert.equal((await runRecordDerivedRepairRound(scope, { connectorId: SOURCE, nowIso: COPIED })).completed, 1);
   const placement = db.prepare("SELECT semantic_time FROM records WHERE record_key = ?");
@@ -175,7 +175,7 @@ test("SQLite ranges retain records while repair is pending, after repair, and af
   assert.deepEqual(await pages(appGrant), app);
   assert.deepEqual(await pages(legacyGrant), legacy);
   __setSqlitePrepareObserverForTest(null);
-  assert.equal(db.prepare(countScan).all(binding.id, STREAM).length, before);
+  assert.equal(db.prepare(countScan).all(binding.id, STREAM, "").length, before);
   await checkChangedEventField();
   t.diagnostic(`The SQLite count visited ${before} records both before and after repair.`);
 });

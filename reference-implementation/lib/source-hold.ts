@@ -13,12 +13,15 @@
 
 import type { HistoryImportRun } from "./history-import.ts";
 import { CUT_WHILE_ASKING_REASON, RESTART_TERMINAL_REASONS } from "./restart-reasons.ts";
+import { isCertifiedStreamFailureWithCommittedSiblings } from "../runtime/scheduler-backoff.ts";
 import { isSavedKey, isSignInFailureCode, PRIVATE_DISPLAY_UNAVAILABLE, resolveSyncCause } from "./sync-cause.ts";
 
 /** One run as this decision needs it. Rows come in reverse insertion order, running rows included, ticks that started nothing not. */
 export interface SourceRun extends HistoryImportRun {
   /** The run asked a person through structured assistance that ended with no answer. */
   readonly askedUnanswered: boolean;
+  /** Whether the run saved its place in the source's streams. Absent on runs stored before it was kept. */
+  readonly commitStatus?: string | null;
   /** The active key or sign-in was saved after this row. Absent for credentials saved before run order was recorded. */
   readonly savedSinceRun?: boolean;
   readonly connectorError: unknown;
@@ -131,6 +134,18 @@ function needsSignInRepair(run: SourceRun): boolean {
   });
 }
 
+/** The run failed on some streams only and saved others, so the source did let it in. */
+function gotIn(run: SourceRun): boolean {
+  return (
+    run.status === "failed" &&
+    isCertifiedStreamFailureWithCommittedSiblings({
+      checkpointSummary: { commit_status: run.commitStatus },
+      connectorError: run.connectorError as Record<string, unknown> | null,
+      status: run.status,
+    })
+  );
+}
+
 /** Only for a saved key. A sign-in source gives the same answer for a block or a rate limit, which needs no new sign-in. */
 function keyRefused(runs: readonly SourceRun[], credential: SourceCredential | null): boolean {
   if (!(credential?.usable && isSavedKey(credential.kind)) || runs.length < KEY_REFUSALS) {
@@ -190,6 +205,8 @@ function holdOfRuns(
     if (signInFailed(run, credential) || needsSignInRepair(run)) {
       return waitForPerson(run.askedPerson ? "asked" : "sign_in_repair", run.runId);
     }
+    // Its own requests are judged above; an older one it got past needs no answer any more.
+    if (gotIn(run)) break;
   }
   // Crash delays still use elapsed time. A clock reset must not strand a healthy source.
   const timed = telling.filter((run) => !(Date.parse(run.completedAt ?? "") > now));

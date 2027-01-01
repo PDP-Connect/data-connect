@@ -469,3 +469,39 @@ test("the file input is described by the accepted files and size shown beside it
     container.remove();
   }
 });
+
+test("a terminal interrupted import offers the same file again, only when asked", async () => {
+  const original = globalThis.XMLHttpRequest;
+  const originalFetch = globalThis.fetch;
+  const fake = scriptedRequests();
+  let reads = 0;
+  Object.assign(globalThis, {
+    XMLHttpRequest: fake.FakeRequest,
+    fetch: async () => new Response(JSON.stringify(++reads === 1
+      ? { status: "failed", error: { code: "manual_upload_interrupted" } }
+      : { status: "duplicate", connection_id: "fixture-connection-1", error: { already_imported: true } })),
+  });
+  const form = await renderCheckForm();
+  try {
+    const file = await form.choose("activities.csv");
+    const submit = () => {
+      const button = form.container.querySelector<HTMLButtonElement>('button[value="import"]')!;
+      assert.ok(button && !button.disabled);
+      button.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button }));
+    };
+    fake.replies.push({ status: 202, body: { artifact_id: "first" } });
+    await act(async () => { submit(); await form.settle(); });
+    assert.match(form.alertText(), /The import was interrupted/);
+    assert.equal(form.container.querySelector('[data-testid="file-picker-names"]')?.textContent, "activities.csv");
+    assert.equal(fake.sent.length, 1);
+    fake.replies.push({ status: 202, body: { artifact_id: "second" } });
+    await act(async () => { submit(); await form.settle(); });
+    assert.equal(fake.sent.length, 2);
+    assert.equal(fake.sent[0]!.file, file);
+    assert.equal(fake.sent[1]!.file, file);
+    assert.match(form.container.textContent ?? "", /already imported/i);
+  } finally {
+    Object.assign(globalThis, { XMLHttpRequest: original, fetch: originalFetch });
+    await form.done();
+  }
+});

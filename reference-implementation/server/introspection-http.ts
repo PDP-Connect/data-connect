@@ -213,7 +213,25 @@ function validateActiveResponse(
   );
 }
 
+/**
+ * The token could not be checked: the authorization server gave no answer, or answered that it failed. This says
+ * nothing about the token. The caller must refuse the request, as one to try again, not as one with a bad token.
+ */
+export class IntrospectionUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The token could not be checked", { cause });
+    this.name = "IntrospectionUnavailableError";
+  }
+}
+
+function unavailable(cause: unknown): never {
+  throw new IntrospectionUnavailableError(cause);
+}
+
 function requireSuccessfulResponse(response: Response): Response {
+  if (response.status >= 500) {
+    throw new IntrospectionUnavailableError();
+  }
   if (!response.ok) {
     throw new Error("Introspection request failed");
   }
@@ -250,12 +268,20 @@ function requestIntrospectionPayload({
         method: "POST",
       })
     )
+    .catch(unavailable)
     .then(requireSuccessfulResponse)
-    .then((response) => response.json())
-    .then(requireIntrospectionPayload)
-    .catch(() => null);
+    // An answer that breaks off is no answer. One that is complete but no JSON object is a wrong answer.
+    .then((response) => response.text().catch(unavailable))
+    .then((body) => requireIntrospectionPayload(JSON.parse(body)))
+    .catch((error: unknown) => {
+      if (error instanceof IntrospectionUnavailableError) {
+        throw error;
+      }
+      return null;
+    });
 }
 
+/** The introspector rejects with `IntrospectionUnavailableError` when the token could not be checked. */
 export function createRemoteIntrospector(
   config: RemoteIntrospectionConfig
 ): (token: string) => Promise<RemoteIntrospectionInfo> {

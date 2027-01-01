@@ -12,7 +12,7 @@ import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPos
 import { cleanExpiredManualUploadStaging, cleanRetryableManualImportSets } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createPostgresManualUploadArtifactStore, createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
-import { getManualImportSetForRun, manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
+import { getManualImportSetForRun, manualImportSetDirectory, releaseUnattachedImportSets, sourceHasLiveRecords } from "../server/stores/manual-import-set-store.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -82,6 +82,30 @@ for (const backend of ["sqlite", "postgres"] as const) {
       }
     });
   }
+
+  withDatabase("a source whose records were all deleted holds none", async (query) => {
+    const add = (source: string, key: string, deleted: boolean) => query(`INSERT INTO records
+      (connector_id, connector_instance_id, stream, record_key, ${pg ? "primary_key_text, " : ""}record_json, emitted_at, deleted)
+      VALUES ('chat_export', '${source}', 'chats', '${key}', ${pg ? `'${key}', ` : ""}'{}', '2026-12-31T00:00:00.000Z', ${deleted})`);
+    await add("cin_deleted", "a", true);
+    await add("cin_kept", "a", true);
+    await add("cin_kept", "b", false);
+    assert.deepEqual(
+      await Promise.all(["cin_none", "cin_deleted", "cin_kept"].map((id) => sourceHasLiveRecords(systemScope("test"), id))),
+      [false, false, true]
+    );
+  });
+
+  withDatabase("a start releases only the sets that no source has yet", async (query) => {
+    await seedCollision(query, "manual_import_sets");
+    const waiting = () => query("SELECT set_id FROM manual_import_sets WHERE released = 0 AND connection_id IS NULL ORDER BY set_id");
+    assert.deepEqual((await waiting()).map((row) => row.set_id), ["done-publishing_new", "publishing-done_old"]);
+    const attached = () => query("SELECT set_id FROM manual_import_sets WHERE released = 0 AND connection_id IS NOT NULL ORDER BY set_id");
+    const before = await attached();
+    await releaseUnattachedImportSets(systemScope("test"));
+    assert.deepEqual(await waiting(), []);
+    assert.deepEqual(await attached(), before);
+  });
 
   withDatabase("rename preserves both running imports of one export into separate sources", async (query, migrate) => {
     const base = await mkdtemp(join(tmpdir(), "rename-staged-"));

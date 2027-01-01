@@ -117,6 +117,12 @@ function StepHeading({ label, number }: { label: string; number?: number }) {
 
 function ComputerInstructions({ method, address, share, back }: { method: Method; address: string; share: boolean; back: () => void }) {
   const copy = useCopyAddress(address);
+  const [shareFailed, setShareFailed] = useState(false);
+  async function shareLink() {
+    setShareFailed(false);
+    try { await navigator.share({ url: address }); }
+    catch (error) { if (!(error instanceof Error && error.name === "AbortError")) setShareFailed(true); }
+  }
   return (
     <section className="rr-g-stack">
       <StepHeading label="Use a computer" />
@@ -126,10 +132,9 @@ function ComputerInstructions({ method, address, share, back }: { method: Method
       </ol>
       <MethodLink method={method} />
       <p className="[overflow-wrap:anywhere]">{address}</p>
-      <div><Button onClick={() => {
-        if (share) void navigator.share({ url: address }).catch(() => undefined);
-        else void copy.copy();
-      }} size="large">{share ? "Share the link" : copy.copied ? "Link copied" : "Copy the link"}</Button></div>
+      {share ? <div><Button onClick={() => void shareLink()} size="large">Share the link</Button></div> : null}
+      {shareFailed ? <p role="alert">Couldn’t share the link. Copy it instead.</p> : null}
+      <div><Button onClick={() => void copy.copy()} size="large" tone={share ? "link" : undefined}>{copy.copied ? "Link copied" : "Copy the link"}</Button></div>
       {copy.error ? <p role="alert">{copyFailureLine("failed")}</p> : null}
       <div><Button onClick={back} tone="link">Back</Button></div>
     </section>
@@ -162,7 +167,7 @@ export function ConnectionFileUploadForm({ fallback, setup, ...props }: Omit<Imp
 
 function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displayName: givenName, fields, firstStepIntro, fromComputerLink, initialStep,
   setup, skip, skipDraft, sourceName, title }: ImportFormProps) {
-  const [askForLostName] = useState(() => initialStep === "file" && !givenName?.trim());
+  const [askForLostName] = useState(() => !givenName?.trim() && (initialStep === "file" || (typeof initialStep === "number" && (fields.length > 0 || initialStep > 0))));
   const [displayName, setDisplayName] = useState(givenName ?? "");
   const source = sourceName ?? "this source";
   const transfer = useConnectionFileUpload({ connectionId, connectorId, displayName, maxFileBytes: setup.max_file_bytes, sourceName });

@@ -306,14 +306,39 @@ The Fly commands on this page are not run by any test.
 
 Rollback: an older version cannot safely use data that a newer one has opened
 ([why](../docker/README.md#storage-and-upgrades)), so deploying the prior image
-alone is not enough. Restore the snapshots you took before the update, Postgres and
-`pdpp_data`, into new volumes, and then deploy the version they belong to:
+alone is not enough. Do the steps in this order, so that the server does not run on
+the restored data before step 3 is done:
 
-```sh
-fly deploy --config deploy/flyio/fly.toml --app "$APP" --image <prior-image>
-```
+1. Stop the server, and leave it stopped:
 
-After that, follow [After you restore a backup](../docker/README.md#after-you-restore-a-backup).
+   ```sh
+   fly machine list --app "$APP"
+   fly machine stop <machine-id> --app "$APP"
+   ```
+
+2. Restore the snapshots you took before the update, Postgres and `pdpp_data`, into new
+   volumes ([Fly's page](https://docs.fly.io/volumes/snapshots)). If the restored
+   Postgres is a new app, set its address in `DATABASE_URL`, or in `PDPP_DATABASE_URL` if
+   you use that name, with `fly secrets set --stage`, which does not restart the server.
+3. Set the version they belong to, and tell the restored database that it was restored
+   ([why](../docker/README.md#after-you-restore-a-backup)). This runs on a machine of its
+   own, which Fly removes afterwards:
+
+   ```sh
+   IMAGE=ghcr.io/pdp-connect/data-connect/core:<prior-version>
+   fly machine run "$IMAGE" --app "$APP" --rm --restart no --vm-memory 2048 -- \
+     sh -c 'PDPP_DATABASE_URL="${PDPP_DATABASE_URL:-$DATABASE_URL}" exec node --import tsx reference-implementation/scripts/mark-storage-restored.ts'
+   fly logs --app "$APP" --no-tail
+   ```
+
+   Continue only if the log shows `storage epoch advanced for N connection(s)`, where `N`
+   counts your accounts and computers. Versions before 0.10.0 do not have this command:
+   leave the step out.
+4. Deploy that version. This starts the server:
+
+   ```sh
+   fly deploy --config deploy/flyio/fly.toml --app "$APP" --image "$IMAGE"
+   ```
 
 Teardown:
 

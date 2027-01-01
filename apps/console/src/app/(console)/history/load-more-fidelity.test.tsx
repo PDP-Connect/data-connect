@@ -14,7 +14,8 @@ import { AppendHistory, type HistoryPageChunk } from "./append-history.tsx";
 async function withHistory(
   initial: HistoryPageChunk,
   load: (position: string) => Promise<HistoryPageChunk>,
-  check: () => Promise<void>
+  check: () => Promise<void>,
+  empty?: React.ReactNode
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example/history" });
   const previous = {
@@ -27,7 +28,7 @@ async function withHistory(
   });
   const root = createRoot(document.getElementById("root")!);
   try {
-    await act(async () => root.render(<AppendHistory initial={initial} load={load} label="Show more" />));
+    await act(async () => root.render(<AppendHistory initial={initial} load={load} label="Show more" empty={empty} />));
     await check();
   } finally {
     await act(async () => root.unmount());
@@ -96,4 +97,13 @@ test("equal-time rows keep server key order across the page boundary", async () 
       assert.deepEqual(shown(), ["Row A", "Row B", "Row C"]);
     }
   );
+});
+
+test("the empty notice waits until all pages are checked",async()=>{
+  await withHistory({items:[],next:"older"},async()=>({items:[item("oldest","1","Oldest")],next:null}),async()=>{
+    assert.deepEqual(shown(),[]);await more();assert.deepEqual(shown(),["Oldest"]);
+  },<p>Nothing matches.</p>);
+  await withHistory({items:[],next:"older"},async()=>({items:[],next:null}),async()=>{
+    assert.deepEqual(shown(),[]);await more();assert.deepEqual(shown(),["Nothing matches."]);
+  },<p>Nothing matches.</p>);
 });

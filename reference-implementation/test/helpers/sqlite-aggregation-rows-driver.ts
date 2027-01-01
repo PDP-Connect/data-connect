@@ -29,17 +29,17 @@ interface SeedRecord {
 export function createSqliteAggregationRowsDriver() {
   return {
     /**
-     * Call the REAL production `listRowsForAggregation` and return its output
-     * as a plain array. The SQLite backend returns a Generator (via `iterate`);
-     * Array.from() consumes it uniformly so conformance assertions can use
-     * `.length`, `.map()`, etc. without special-casing the backend.
+     * Call the REAL production `listRowsForAggregation` and return the rows it
+     * visits, in order.
      *
      * @param {string} connectorInstanceId
      * @param {string} stream
      * @returns {Promise<Array<{record_key: string, record_json: string}>>}
      */
     async listRows(connectorInstanceId: string, stream: string) {
-      return Array.from(await listRowsForAggregation(connectorInstanceId, stream));
+      const rows: { record_json: string; record_key: string }[] = [];
+      await listRowsForAggregation(connectorInstanceId, stream, (row) => rows.push(row));
+      return rows;
     },
 
     /**

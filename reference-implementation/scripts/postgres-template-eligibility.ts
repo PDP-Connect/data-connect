@@ -275,6 +275,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-field-window-substrate.test.ts",
   "test/record-first-copied-time.test.ts",
   "test/record-live-counts.test.ts",
+  // Counts and lists over seeded records on a scratch database; does not observe schema bootstrap.
+  "test/record-reads-in-turns.test.ts",
   "test/record-rejection-store.test.ts",
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",

@@ -960,7 +960,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // otherwise-immortal failure streak so automation resumes — the live wedge.
     const runs = await probeNewestRuns(key, schedule);
     const lastSuccessAtMs = lastSuccessfulReadingAt(runs);
-    let decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
+    let decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs, nowMs: now });
     let dailySlot: DailySlotPlan | null = null;
     let dailySlotProbeFailed = false;
     if (getDailySlotHistory) {
