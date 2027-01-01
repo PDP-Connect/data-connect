@@ -3,6 +3,7 @@
 
 import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
+import { START_AFTER_RESTART } from "../settings/desktop-settings-words.ts";
 
 const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
 // The URL parser folds every IPv4 spelling to four decimal parts, so this matches an address, never a name.
@@ -26,7 +27,7 @@ export const ON_THE_WEB = "On the web. Needs remote access.";
 /** The same as `RUNS_ON_THIS_COMPUTER`, under an app the page does not know. */
 export const IF_IT_RUNS_ON_THIS_COMPUTER = "If it runs on this computer, it needs no remote access.";
 /** What a sleeping computer means for an assistant on the internet, when DataConnect runs on the person's own computer. */
-export const worksWhileAwake = (assistant: string) => `${assistant} can reach your data only while your computer is on, awake and running DataConnect.`;
+export const worksWhileAwake = (assistant: string) => `${assistant} can reach your data only while your computer is on, awake and running DataConnect. ${START_AFTER_RESTART}`;
 export const awaitingCopyValue = (kind: "address" | "command", step: number) => `The ${kind} to paste appears here once step ${step} is done.`;
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";

@@ -62,6 +62,7 @@ export function FirstSyncBody({
   resumeAction,
   retryAction,
   retryFailed = false,
+  afterNote,
   below,
   preview = false,
 }: {
@@ -74,6 +75,8 @@ export function FirstSyncBody({
   resumeAction: FormAction;
   retryAction?: FormAction;
   retryFailed?: boolean;
+  /** A question about what the note just said. */
+  afterNote?: React.ReactNode;
   /** What the person can do with the source itself, under everything about its sync. */
   below?: React.ReactNode;
 }) {
@@ -129,6 +132,7 @@ export function FirstSyncBody({
             </RowGroup>
           ) : null}
           {outcome.note ? <p className="text-muted-foreground">{outcome.note}</p> : null}
+          {afterNote}
           {retryFailed ? <p role="alert">{words.retryFailed}</p> : null}
           <div className="rr-g-buttons">
             {outcome.primary ? (
