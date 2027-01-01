@@ -6,9 +6,12 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  fsyncSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
 } from "node:fs"
@@ -17,7 +20,14 @@ import { registerSqliteFunctions, type SqliteFunctionHost } from "./sqlite-funct
 
 export const DATABASE_ENCRYPTION_KEY_ENV = "PDPP_DATABASE_ENCRYPTION_KEY"
 const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "ascii")
-const BACKUP_FILE_NAMES = ["", "-wal", "-shm"] as const
+// A change that was cut leaves a -journal file, and the vault is complete only together with it.
+const BACKUP_FILE_NAMES = ["", "-wal", "-shm", "-journal"] as const
+// A folder with the first prefix is no longer needed once the vault beside it is proven good. A
+// folder with the second prefix can be the only good copy of the records, so nothing deletes it.
+// "v2" tells them from folders made before the second prefix existed: any of those can be the only
+// good copy.
+const BACKUP_FOLDER_PREFIX = ".pdpp-sqlite-encryption-backup-v2-"
+const KEPT_FOLDER_PREFIX = ".pdpp-sqlite-encryption-restore-v2-"
 
 export interface SqliteEncryptionDatabase {
   close: () => SqliteEncryptionDatabase
@@ -50,15 +60,10 @@ export interface SqliteEncryptionOptions {
   onEncryptionMigrationStep?: (step: SqliteEncryptionMigrationStep) => void
 }
 
-interface BackupFile {
-  backupPath: string
-  sourcePath: string
-}
-
 interface DatabaseBackup {
   directory: string
   path: string
-  files: BackupFile[]
+  suffixes: string[]
 }
 
 export function resolveDatabaseEncryptionKey(
@@ -105,8 +110,25 @@ function digestFile(path: string): string {
   return hash.digest("hex")
 }
 
+function syncToDisk(path: string, flags: "r" | "r+"): void {
+  const descriptor = openSync(path, flags)
+  try {
+    fsyncSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+/** Saves new and changed names in `directory`. Windows cannot open a folder for this. */
+function syncFolder(directory: string): void {
+  if (process.platform !== "win32") {
+    syncToDisk(directory, "r")
+  }
+}
+
 function copyAndVerify(sourcePath: string, backupPath: string): void {
   copyFileSync(sourcePath, backupPath)
+  syncToDisk(backupPath, "r+")
   const sourceStat = statSync(sourcePath)
   const backupStat = statSync(backupPath)
   if (
@@ -120,33 +142,99 @@ function copyAndVerify(sourcePath: string, backupPath: string): void {
 }
 
 function createDatabaseBackup(path: string): DatabaseBackup {
-  const directory = mkdtempSync(
-    join(dirname(path), ".pdpp-sqlite-encryption-backup-")
-  )
-  const files: BackupFile[] = []
+  const directory = mkdtempSync(join(dirname(path), BACKUP_FOLDER_PREFIX))
+  const suffixes: string[] = []
   try {
     for (const suffix of BACKUP_FILE_NAMES) {
       const sourcePath = path + suffix
       if (!existsSync(sourcePath)) {
         continue
       }
-      const backupPath = join(directory, basename(sourcePath))
-      copyAndVerify(sourcePath, backupPath)
-      files.push({ backupPath, sourcePath })
+      copyAndVerify(sourcePath, join(directory, basename(sourcePath)))
+      suffixes.push(suffix)
     }
-    return { directory, files, path }
+    syncFolder(directory)
+    syncFolder(dirname(path))
+    return { directory, path, suffixes }
   } catch (error) {
     rmSync(directory, { force: true, recursive: true })
     throw error
   }
 }
 
+/** The folders an interrupted change of the vault at `path` left beside it. */
+function leftoverBackupFolders(path: string): string[] {
+  const parent = dirname(path)
+  if (!existsSync(parent)) {
+    return []
+  }
+  return readdirSync(parent)
+    .filter(name => name.startsWith(BACKUP_FOLDER_PREFIX))
+    .map(name => join(parent, name))
+    .filter(directory =>
+      BACKUP_FILE_NAMES.some(suffix =>
+        existsSync(join(directory, basename(path) + suffix))
+      )
+    )
+}
+
+/** Renames a backup folder so that no later start deletes it. Returns its new path. */
+function keepBackupFolder(directory: string): string {
+  const kept = join(
+    dirname(directory),
+    KEPT_FOLDER_PREFIX + basename(directory).slice(BACKUP_FOLDER_PREFIX.length)
+  )
+  renameSync(directory, kept)
+  syncFolder(dirname(directory))
+  return kept
+}
+
+/** For a vault that is missing, empty or damaged: a folder beside it can be the only good copy. */
+function keepLeftoverBackupFolders(path: string): void {
+  for (const directory of leftoverBackupFolders(path)) {
+    keepBackupFolder(directory)
+  }
+}
+
+/**
+ * Puts the files of `backup` back and deletes its folder. While the vault is incomplete the folder
+ * has the kept name, so a start after a stop in between does not delete it.
+ */
 function restoreDatabaseBackup(backup: DatabaseBackup): void {
+  const original = backup.directory
+  backup.directory = keepBackupFolder(original)
   for (const suffix of BACKUP_FILE_NAMES) {
     rmSync(backup.path + suffix, { force: true })
   }
-  for (const file of backup.files) {
-    copyAndVerify(file.backupPath, file.sourcePath)
+  for (const suffix of backup.suffixes) {
+    const sourcePath = backup.path + suffix
+    copyAndVerify(join(backup.directory, basename(sourcePath)), sourcePath)
+  }
+  syncFolder(dirname(backup.path))
+  renameSync(backup.directory, original)
+  backup.directory = original
+  removeFolders([original])
+}
+
+/** Deletes folders that are no longer needed. One that cannot be deleted waits for the next start. */
+function removeFolders(directories: readonly string[]): void {
+  for (const directory of directories) {
+    try {
+      rmSync(directory, { force: true, recursive: true })
+    } catch {
+      // The vault is complete; only the cleaning up waits.
+    }
+  }
+}
+
+function passesIntegrityCheck(raw: SqliteEncryptionDatabase): boolean {
+  try {
+    // The check computes the indexes again, and one of them can call these functions.
+    registerSqliteFunctions(raw)
+    return raw.pragma("integrity_check", { simple: true }) === "ok"
+  } catch {
+    // A damaged page can end the check with an error.
+    return false
   }
 }
 
@@ -195,7 +283,6 @@ function migratePlaintextDatabase(
     notifyMigrationStep(options, "known-table-read")
     raw.close()
     raw = null
-    rmSync(backup.directory, { force: true, recursive: true })
   } catch (error) {
     try {
       raw?.close()
@@ -205,7 +292,6 @@ function migratePlaintextDatabase(
     }
     try {
       restoreDatabaseBackup(backup)
-      rmSync(backup.directory, { force: true, recursive: true })
     } catch (restoreError) {
       throw new Error(
         "SQLite vault encryption migration failed and backup restore also failed. Preserve the database backup at " +
@@ -261,24 +347,40 @@ export function openSqliteDatabase(
     )
   }
 
+  const isFile = path !== ":memory:"
+  const vaultHasContent = isFile && existsSync(path) && statSync(path).size > 0
+  if (isFile && !vaultHasContent) {
+    keepLeftoverBackupFolders(path)
+  }
+
   const encryptionKey = resolveDatabaseEncryptionKey(options.encryptionKey)
   const key = encryptionKey === null ? null : Buffer.from(encryptionKey, "utf8")
-  if (
-    path !== ":memory:" &&
-    key &&
-    existsSync(path) &&
-    hasPlaintextSqliteHeader(path) &&
-    statSync(path).size > 0
-  ) {
+  const mustEncrypt =
+    key !== null && vaultHasContent && hasPlaintextSqliteHeader(path)
+  if (mustEncrypt) {
     migratePlaintextDatabase(Database, path, timeout, key, options)
   }
 
   let raw: SqliteEncryptionDatabase | null = null
   try {
     raw = new Database(path, { timeout })
-    if (key && path !== ":memory:") {
+    if (key && isFile) {
       raw.key(key)
-      assertDatabaseKey(raw, path)
+      try {
+        assertDatabaseKey(raw, path)
+      } catch (error) {
+        keepLeftoverBackupFolders(path)
+        throw error
+      }
+      if (vaultHasContent) {
+        const leftovers = leftoverBackupFolders(path)
+        // A change that just finished made the same check.
+        if (leftovers.length === 0 || mustEncrypt || passesIntegrityCheck(raw)) {
+          removeFolders(leftovers)
+        } else {
+          keepLeftoverBackupFolders(path)
+        }
+      }
     }
     return raw
   } catch (error) {
