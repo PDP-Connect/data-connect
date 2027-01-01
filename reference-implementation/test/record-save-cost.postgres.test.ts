@@ -74,11 +74,11 @@ async function pagesToFindTheSource(): Promise<Record<string, number>> {
   return pages;
 }
 
-const line = (key: string) =>
-  JSON.stringify({ data: { id: key, subject: `subject ${key}` }, emitted_at: NOW, key, stream: "items" });
+const line = (key: string, subject: string) =>
+  JSON.stringify({ data: { id: key, subject: `${subject} ${key}` }, emitted_at: NOW, key, stream: "items" });
 /** A batch with one broken line in its middle. */
-const body = (batch: number) =>
-  Array.from({ length: BATCH_LINES }, (_, index) => (index === BATCH_LINES / 2 ? `{"broken ${batch}` : line(`b${batch}-${index}`))).join("\n");
+const body = (batch: number, subject = "subject") =>
+  Array.from({ length: BATCH_LINES }, (_, index) => (index === BATCH_LINES / 2 ? `{"broken ${batch}` : line(`b${batch}-${index}`, subject))).join("\n");
 
 test("an import costs much less than one transaction, one declaration read and one old row version for each record, also beside a backup", {
   skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
@@ -136,11 +136,11 @@ test("an import costs much less than one transaction, one declaration read and o
           [OWNER, CONNECTOR_ID, SOURCE, NOW]
         );
         const token = await issueOwnerToken(OWNER);
-        const send = async (batch: number) => {
+        const send = async (batch: number, subject?: string) => {
           const response = await fetch(
             `http://localhost:${server.rsPort}/v1/ingest/items?connector_id=${CONNECTOR_ID}&connector_instance_id=${SOURCE}`,
             {
-              body: body(batch),
+              body: body(batch, subject),
               headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-ndjson" },
               method: "POST",
             }
@@ -168,12 +168,13 @@ test("an import costs much less than one transaction, one declaration read and o
             // biome-ignore lint/performance/noAwaitInLoops: an import sends one batch after the other.
             await send(batch);
           }
+          await send(1, "changed"); // And an import that changes what is stored.
           const answered = (performance.now() - startedAt) / 1000;
           await drainConnectorInstanceIndexWorkForTests();
           return answered;
         });
         const pagesAfter = await pagesToFindTheSource();
-        const sent = BATCHES * BATCH_LINES;
+        const sent = (BATCHES + 1) * BATCH_LINES;
         t.diagnostic(JSON.stringify({ pagesAfter, pagesBefore, recordsPerSecond: Math.round(sent / seconds), sent, ...seen }));
 
         assert.ok(seen.transactions < sent / 5, `${seen.transactions} transactions for ${sent} records`);

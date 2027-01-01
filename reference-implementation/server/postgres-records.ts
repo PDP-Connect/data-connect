@@ -396,6 +396,8 @@ interface IngestOptions {
   provenance?: RecordProvenance;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
   requireConnectionAdmission?: boolean;
+  /** See RecordIngestOptions.requireDeclaredStream in server/records.ts. */
+  requireDeclaredStream?: boolean;
   /** See RecordIngestOptions.runId in server/records.ts. */
   runId?: string | null;
 }
@@ -828,10 +830,6 @@ function normalizeManifestRow(row: PgRow | null | undefined): ConnectorManifest 
     }
   }
   return row.manifest;
-}
-
-async function getCachedPostgresManifestStream(connectorId: string, stream: string): Promise<ManifestStream | null> {
-  return (await getCachedPostgresDeclaration(connectorId, stream)).stream;
 }
 
 async function getCachedPostgresDeclaration(connectorId: string, stream: string): Promise<StreamDeclaration> {
@@ -2398,8 +2396,15 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   // uses. Falls back to the legacy data.id check when no primary_key is known.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
   const resolvedConnectorId = connectorId ?? "";
-  const stored = attemptStreamFacts ? null : await getCachedPostgresDeclaration(resolvedConnectorId, stream);
-  const identityManifestStream = attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : stored?.stream;
+  // Everything below comes from this one reading of the declaration, and the save checks that it is still the stored one
+  // (`assertPostgresDeclarationUnchanged`). A device batch brings its own facts; only its missing fields are looked up.
+  const declaration =
+    attemptStreamFacts && record.missing_fields === undefined
+      ? null
+      : await getCachedPostgresDeclaration(resolvedConnectorId, stream);
+  const identityManifestStream = attemptStreamFacts
+    ? manifestStreamFromFacts(attemptStreamFacts)
+    : (declaration?.stream ?? null);
   // A delete by stored id has only the key: there is no producer data to check,
   // and a record stored before the guard tightened must stay deletable.
   // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
@@ -2410,12 +2415,7 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
-  let manifestStream: ManifestStream | null = null;
-  if (op !== "delete" && !identityError) {
-    manifestStream = attemptStreamFacts
-      ? manifestStreamFromFacts(attemptStreamFacts)
-      : await getCachedPostgresManifestStream(resolvedConnectorId, stream);
-  }
+  const manifestStream = op === "delete" || identityError ? null : identityManifestStream;
   const storedCursorValue = op === "delete" ? null : cursorValue(data ?? null, manifestStream);
   const storedPrimaryKeyText = op === "delete" ? recordKey : primaryKeyText(data ?? null, recordKey, manifestStream);
   const storedSemanticTime = op === "delete" ? null : attemptStreamFacts
@@ -2423,8 +2423,9 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
     : semanticTimeValue(data ?? null, manifestStream);
   return {
     appendOnly,
-    /** The stored declaration this was prepared under; absent when a device batch brought its own. */
-    declarationRevision: stored?.revision,
+    /** The stored declaration this was prepared under; null when only a device batch's own facts were used. */
+    declaration,
+    declaredFields: record.missing_fields === undefined ? null : declaration?.stream?.schema?.properties,
     effectiveEmittedAt,
     identityError,
     identityManifestStream,
@@ -2455,11 +2456,20 @@ const DELETION_ASKED_SQL = `, EXISTS (SELECT 1 FROM connector_requested_deletion
               WHERE d.connector_instance_id = records.connector_instance_id AND d.stream = records.stream
                 AND d.record_key = records.record_key) AS deletion_asked`;
 
-export async function postgresIngestRecord(
+export function postgresIngestRecord(
   scope: SystemScope,
   storageTarget: StorageTarget,
   record: IngestRecord,
   options: IngestOptions = {}
+): Promise<IngestOutcome> {
+  return withOneMoreAttempt(() => prepareAndSavePostgresRecord(scope, storageTarget, record, options));
+}
+
+async function prepareAndSavePostgresRecord(
+  scope: SystemScope,
+  storageTarget: StorageTarget,
+  record: IngestRecord,
+  options: IngestOptions
 ): Promise<IngestOutcome> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -2468,6 +2478,7 @@ export async function postgresIngestRecord(
   const prepared = await preparePostgresIngest(connectorId, record, options);
   const {
     appendOnly,
+    declaredFields,
     effectiveEmittedAt,
     identityError,
     identityManifestStream,
@@ -2479,11 +2490,6 @@ export async function postgresIngestRecord(
     storedSemanticTime,
     stream,
   } = prepared;
-  prepared.reportInvalidTime();
-  const declaredFields =
-    record.missing_fields === undefined
-      ? null
-      : (await getCachedPostgresManifestStream(resolvedConnectorId, stream))?.schema?.properties;
 
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
@@ -2493,6 +2499,7 @@ export async function postgresIngestRecord(
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
       }
       await assertPostgresRunStillAdmitted(client, options.runId, connectorInstanceId);
+      await assertPostgresDeclarationUnchanged(client, resolvedConnectorId, [prepared], options);
       const finishDurableOutcome = async (value: DurableIngestOutcome): Promise<DurableIngestOutcome> => {
         if (options.deviceReservation) {
           await advancePostgresDeviceIngestPrefix(
@@ -2744,6 +2751,7 @@ export async function postgresIngestRecord(
     { lockConnectorInstanceId: connectorInstanceId }
   );
   crashPoint("ingest:after-commit-before-ack");
+  prepared.reportInvalidTime();
 
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
@@ -2776,29 +2784,56 @@ const INGEST_GROUP_MIN = 8;
 
 type PreparedIngest = Awaited<ReturnType<typeof preparePostgresIngest>> & { sent: IngestRecord };
 
-/** The connector's declaration changed after the group was prepared. Nothing was saved; prepare it again. */
+/**
+ * The connector's declaration is not the one a save was prepared under, or no longer has the stream. Nothing was saved.
+ * It is about no record: after one more attempt the sender gets a failure it can retry, and its next request is checked
+ * against the new declaration from the start.
+ */
 export class DeclarationChangedError extends Error {
+  readonly code = "connector_declaration_changed";
   constructor() {
-    super("The connector's declaration changed while records were prepared");
+    super("The connector's declaration changed while records were saved");
     this.name = "DeclarationChangedError";
   }
 }
 
-/** Refuse a group that was prepared under a declaration that is no longer the stored one. One read for the group. */
-async function assertPostgresGroupDeclaration(
+/**
+ * Prepare and save, and do both once more when the declaration changed in between (or, for a group, after a deadlock).
+ * In both cases nothing was saved and no record is at fault. There is one more attempt in all, not one for each cause.
+ */
+export async function withOneMoreAttempt<T>(prepareAndSave: () => Promise<T>, afterDeadlock = false): Promise<T> {
+  try {
+    return await prepareAndSave();
+  } catch (err) {
+    const deadlock = afterDeadlock && (err as { code?: unknown } | null)?.code === "40P01";
+    if (!(deadlock || err instanceof DeclarationChangedError)) {
+      throw err;
+    }
+    console.warn(`[records] saved again: ${deadlock ? "deadlock (40P01)" : "the declaration changed"}`);
+    return await prepareAndSave();
+  }
+}
+
+/**
+ * The one check of the declaration, for a record and for a group: in the transaction of the save, before anything is
+ * decided from what was prepared. A change of a declaration locks the connector's sources before it writes
+ * (`lockConnectionsOfConnector`), so none can commit between this check and the end of an admitted save.
+ */
+async function assertPostgresDeclarationUnchanged(
   client: PgClient,
   connectorId: string,
-  group: readonly PreparedIngest[]
+  prepared: readonly Pick<PreparedIngest, "declaration">[],
+  options: IngestOptions
 ): Promise<void> {
-  const prepared = group.flatMap(({ declarationRevision }) => (declarationRevision === undefined ? [] : [declarationRevision]));
-  if (prepared.length === 0) {
+  const declarations = prepared.flatMap(({ declaration }) => (declaration ? [declaration] : []));
+  if (declarations.length === 0) {
     return;
   }
   const { rows } = await client.query("SELECT xmin::text AS revision FROM connectors WHERE connector_id = $1", [
     connectorId,
   ]);
   const current = (rows[0]?.revision as string | undefined) ?? null;
-  if (prepared.some((revision) => revision !== current)) {
+  if (declarations.some(({ revision, stream }) => revision !== current || (options.requireDeclaredStream && !stream))) {
     invalidatePostgresRecordManifestCache(connectorId);
     throw new DeclarationChangedError();
   }
@@ -2809,9 +2844,10 @@ async function assertPostgresGroupDeclaration(
  * no key twice (a second write of a key must see the first). A record that cannot be prepared ends the group, so that
  * it gives its own error when it is saved alone. Empty when there are too few. Takes no lock.
  */
-export async function postgresPrepareRecordGroup(
+export async function postgresPrepareRecordGroup<T>(
   storageTarget: StorageTarget,
-  records: readonly (() => IngestRecord)[],
+  records: readonly T[],
+  read: (record: T) => IngestRecord,
   options: IngestOptions
 ): Promise<PreparedIngest[]> {
   if (getChangeHistoryLimit() > 0 || records.length < INGEST_GROUP_MIN) {
@@ -2820,11 +2856,11 @@ export async function postgresPrepareRecordGroup(
   const connectorId = resolveStorageConnectorId(storageTarget);
   const group: PreparedIngest[] = [];
   const keys = new Set<string>();
-  for (const read of records.slice(0, POSTGRES_INGEST_GROUP_MAX)) {
+  for (const sent of records.slice(0, POSTGRES_INGEST_GROUP_MAX)) {
     let record: IngestRecord;
     let prepared: PreparedIngest;
     try {
-      record = read();
+      record = read(sent);
       // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
       prepared = { ...(await preparePostgresIngest(connectorId, record, options)), sent: record };
     } catch {
@@ -2865,7 +2901,7 @@ export async function postgresIngestRecordGroup(
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
       }
       await assertPostgresRunStillAdmitted(client, options.runId, connectorInstanceId);
-      await assertPostgresGroupDeclaration(client, connectorId ?? "", group);
+      await assertPostgresDeclarationUnchanged(client, connectorId ?? "", group, options);
       const results = await writePostgresIngestGroup(scope, client, connectorId, connectorInstanceId, group, options);
       if (options.deviceReservation) {
         await advancePostgresDeviceIngestPrefix(

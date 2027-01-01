@@ -333,26 +333,166 @@ test("a source that is stopped between two groups gets no more records, and the 
   });
 });
 
-test("a declaration that changes between preparing and saving a group is read again", async (t) => {
+interface Declaration {
+  streams: { name: string; primary_key: string[]; semantics: string }[];
+}
+/** Change the stored declaration as another process does: this one keeps what it has read before. */
+async function changeDeclaration(store: Store, change: (declaration: Declaration) => void): Promise<void> {
+  const [row] = await store.rows("SELECT manifest FROM connectors WHERE connector_id = $1", [CONNECTOR_ID]);
+  const declaration = (typeof row?.manifest === "string" ? JSON.parse(row.manifest) : row?.manifest) as Declaration;
+  change(declaration);
+  await store.rows("UPDATE connectors SET manifest = $2 WHERE connector_id = $1", [CONNECTOR_ID, JSON.stringify(declaration)]);
+}
+const notesAre = (fact: Partial<Declaration["streams"][number]>) => (declaration: Declaration) => {
+  Object.assign(declaration.streams.find(({ name }) => name === "notes") as object, fact);
+};
+const refused = (outcome: unknown) => (outcome as { error?: { code: string; retryable: boolean } }).error;
+/** PostgreSQL cannot store this text, so a group with it is undone and its records are saved one by one. */
+const unstorable = note("unstorable", "a\u0000b");
+
+// Which save of the batch comes right after the change: on PostgreSQL the number of a group or of a record alone.
+const CHANGES_DURING_A_SAVE = [
+  { before: (known: Input[]) => known.slice(0, 1), name: "one record", save: 1 },
+  { before: (known: Input[]) => known, name: "a group", save: 1 },
+  { before: (known: Input[]) => [...notes(100, "filler"), ...known.slice(0, 1)], name: "the record after a full group", save: 2 },
+  { before: (known: Input[]) => [...known, unstorable], name: "records saved one by one after their group failed", save: 2 },
+];
+
+for (const { before, name, save } of CHANGES_DURING_A_SAVE) {
+  test(`a stream that starts to keep first copies during a save keeps them: ${name}`, async (t) => {
+    await onEachStore(t, async (store) => {
+      const first = notes(10, "known");
+      await ingestRecords(TARGET, first, undefined, ADMITTED);
+      const batch = before(first.map((record) => note(String(record.key), "changed")));
+      beforeSave(save, () => changeDeclaration(store, notesAre({ semantics: "append_only" })));
+      const outcomes = await ingestRecords(TARGET, batch, undefined, ADMITTED);
+      for (const [index, record] of batch.entries()) {
+        if (String(record.key).startsWith("known")) {
+          assert.deepEqual(
+            [outcomes[index]?.accepted, outcomes[index]?.changed, (outcomes[index] as { conflict?: boolean }).conflict],
+            [true, false, true],
+            String(record.key)
+          );
+        }
+      }
+      const changed = (await store.rows("SELECT record_json FROM records WHERE connector_instance_id = $1", [SOURCE])).filter((row) =>
+        JSON.stringify(row.record_json).includes("changed")
+      );
+      assert.deepEqual(changed, [], "no first copy is replaced");
+    }, name.includes("one by one") || name.includes("full group") ? "postgres" : undefined);
+  });
+
+  test(`a stream that is removed during a save gets no more records: ${name}`, async (t) => {
+    await onEachStore(t, async (store) => {
+      const first = notes(10, "known");
+      await ingestRecords(TARGET, first, undefined, ADMITTED);
+      const stored = await records(store);
+      const batch = before(notes(10, "later"));
+      beforeSave(save, () =>
+        changeDeclaration(store, (declaration) => {
+          declaration.streams = declaration.streams.filter((entry) => entry.name !== "notes");
+        })
+      );
+      const outcomes = await ingestRecords(TARGET, batch, undefined, { ...ADMITTED, requireDeclaredStream: true });
+      const saved = name.includes("full group") ? 100 : 0;
+      assert.deepEqual(outcomes.map((outcome) => outcome.accepted), batch.map((_, index) => index < saved));
+      for (const outcome of outcomes.slice(saved)) {
+        assert.deepEqual([refused(outcome)?.code, refused(outcome)?.retryable], ["connector_declaration_changed", true]);
+      }
+      assert.deepEqual((await records(store)).slice(0, 10), stored);
+      assert.equal((await records(store)).length, 10 + saved);
+    }, name.includes("one by one") || name.includes("full group") ? "postgres" : undefined);
+  });
+}
+
+test("a record that only the new declaration allows is saved, also alone", async (t) => {
   await onEachStore(t, async (store) => {
-    await ingestRecords(TARGET, notes(10, "before"), undefined, ADMITTED);
-    // From now on an event of the stream "notes" keeps its first copy.
-    beforeSave(1, () =>
-      store.rows(
-        `UPDATE connectors SET manifest = jsonb_set(manifest, '{streams,0,semantics}', '"append_only"') WHERE connector_id = $1`,
-        [CONNECTOR_ID]
-      )
+    const named = (key: string): Input => ({ data: { id: `id of ${key}`, text: key }, emitted_at: NOW, key, stream: "notes" }) as Input;
+    const [before] = await ingestRecords(TARGET, [named("a")], undefined, ADMITTED);
+    assert.equal(refused(before)?.code, "invalid_record_identity");
+    beforeSave(1, () => changeDeclaration(store, notesAre({ primary_key: ["text"] })));
+    const [after] = await ingestRecords(TARGET, [named("a")], undefined, ADMITTED);
+    assert.equal(after?.accepted, true);
+    assert.deepEqual(await keys(store), ["a"]);
+  });
+});
+
+/** PostgreSQL picks the next `times` grouped saves as the victim of a deadlock. */
+function deadlockSaves(times: number): () => void {
+  const prototype = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const { query } = prototype;
+  let left = times;
+  prototype.query = function deadlocked(this: object, ...args: unknown[]) {
+    const sql = typeof args[0] === "string" ? args[0] : String((args[0] as { text?: string } | undefined)?.text);
+    if (left > 0 && /INSERT INTO record_changes/.test(sql)) {
+      left -= 1;
+      return Promise.reject(Object.assign(new Error("deadlock detected"), { code: "40P01" }));
+    }
+    return query.apply(this, args);
+  };
+  return () => {
+    prototype.query = query;
+  };
+}
+
+for (const times of [1, 2]) {
+  test(`a group that meets ${times === 1 ? "a deadlock is saved once more" : "two deadlocks is not saved, and the batch can be sent again"}`, async (t) => {
+    await onEachStore(t, async (store) => {
+      const batch = notes(150);
+      const restore = deadlockSaves(times);
+      let outcomes: Awaited<ReturnType<typeof ingestRecords>>;
+      try {
+        outcomes = await ingestRecords(TARGET, batch, undefined, ADMITTED);
+      } finally {
+        restore();
+      }
+      if (times === 2) {
+        assert.ok(outcomes.every((outcome) => refused(outcome)?.code === "40P01" && refused(outcome)?.retryable));
+        assert.deepEqual(await keys(store), []);
+        outcomes = await ingestRecords(TARGET, batch, undefined, ADMITTED);
+      }
+      assert.deepEqual(
+        outcomes.map((outcome) => "version" in outcome && outcome.version),
+        batch.map((_, index) => index + 1)
+      );
+    }, "postgres");
+  });
+}
+
+test("when the answer of a commit is lost, a caller that acts after each record gets no later record either", async (t) => {
+  await onEachStore(t, async (store) => {
+    const acted: string[] = [];
+    const lost = loseACommit(true, 2);
+    let outcomes: Awaited<ReturnType<typeof ingestRecords>>;
+    try {
+      outcomes = await ingestRecords(
+        TARGET,
+        notes(6),
+        (record) => {
+          acted.push(String(record.key));
+        },
+        ADMITTED
+      );
+    } finally {
+      lost.restore();
+    }
+    assert.deepEqual(acted, ["n0", "n1"]);
+    assert.deepEqual(outcomes.map((outcome) => outcome.accepted), [true, true, false, false, false, false]);
+    assert.deepEqual(await keys(store), ["n0", "n1", "n2"], "the lost commit had arrived, and nothing came after it");
+  }, "postgres");
+});
+
+test("a run that ends between two groups gets no more records", async (t) => {
+  await onEachStore(t, async (store) => {
+    await store.rows(
+      `INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, known_gaps_json, started_at, attempt)
+       VALUES('run_grouped', $1, $2, '{}', 'running', '[]', $3, 1)`,
+      [SOURCE, CONNECTOR_ID, NOW]
     );
-    const outcomes = await ingestRecords(
-      TARGET,
-      [...notes(10, "before").map((record) => note(String(record.key), "changed")), ...notes(20)],
-      undefined,
-      ADMITTED
-    );
-    assert.deepEqual(outcomes.map((outcome) => [outcome.changed, Boolean((outcome as { conflict?: boolean }).conflict)]), [
-      ...Array(10).fill([false, true]),
-      ...Array(20).fill([true, false]),
-    ]);
+    beforeSave(2, () => store.rows("UPDATE run_history SET status = 'cancelled', completed_at = $1 WHERE run_id = 'run_grouped'", [NOW]));
+    const outcomes = await ingestRecords(TARGET, notes(150), undefined, { ...ADMITTED, runId: "run_grouped" });
+    assert.deepEqual(outcomes.map((outcome) => outcome.accepted), outcomes.map((_, index) => index < 100));
+    assert.equal((await keys(store)).length, 100);
   }, "postgres");
 });
 
@@ -372,9 +512,15 @@ test("clearing a stream during an import leaves the later records, and no word o
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let publications = 0;
+    let afterTheFirstTen: string[] | undefined;
     __setIndexPublishPhaseHookForTest(async () => {
+      publications += 1;
       held();
       await gate;
+      if (publications === 11) {
+        afterTheFirstTen = await words(store); // Before the newer text could hide a word that came back.
+      }
     });
     await ingestRecords(TARGET, notes(10).map((record) => ({ ...record, data: { ...(record.data as object), text: "cleared" } }) as Input), undefined, ADMITTED);
     await isHeld;
@@ -382,6 +528,7 @@ test("clearing a stream during an import leaves the later records, and no word o
     await ingestRecords(TARGET, notes(10), undefined, ADMITTED);
     release();
     await drainConnectorInstanceIndexWorkForTests();
+    assert.deepEqual(afterTheFirstTen, [], "the search work from before the clear published nothing");
     assert.deepEqual(await words(store), notes(10).map((record) => `${record.key}: text ${record.key}`).sort());
     __setIndexPublishPhaseHookForTest(null);
 

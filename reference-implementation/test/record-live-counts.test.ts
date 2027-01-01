@@ -423,6 +423,10 @@ test("PostgreSQL: one statement over many records gives each source and stream i
              stream = stream || '-moved' WHERE stream = 'a'`,
         ],
         ["a tombstone beside a move", "UPDATE records SET deleted = (record_key = '1'), stream = 'c' WHERE stream LIKE 'a%'"],
+        [
+          "one record deleted and another revived, with the same sum",
+          "UPDATE records SET deleted = NOT deleted WHERE record_key IN ('1', '2') AND stream = 'c'",
+        ],
         ["a statement that matches nothing", "UPDATE records SET deleted = TRUE WHERE stream = 'absent'"],
         ["a delete of live records and tombstones", "DELETE FROM records WHERE record_key IN ('1', '2')"],
       ];
@@ -438,6 +442,16 @@ test("PostgreSQL: one statement over many records gives each source and stream i
       await client.query("ROLLBACK");
       assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), before);
       await assertPostgresExact(client, "a rolled-back transaction");
+
+      // The comparison above sees a write that a missing trigger does not count.
+      await client.query("BEGIN");
+      await client.query("ALTER TABLE records DISABLE TRIGGER pdpp_record_live_counts_insert");
+      await client.query(insert(`('${SOURCE}','a','8',FALSE)`));
+      assert.notDeepEqual(
+        await readPostgresRecordLiveCounts(SCOPE, client, SOURCE),
+        await countPostgresLiveRecords(SCOPE, client, SOURCE)
+      );
+      await client.query("ROLLBACK");
     });
   });
 });

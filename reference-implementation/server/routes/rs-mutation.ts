@@ -233,6 +233,7 @@ async function recordSaveOptions(
       ? { provenance: { acquisitionMethod: batch.acquisitionMethod ?? "owner_artifact", batchId: batch.batchId } }
       : {}),
     requireConnectionAdmission: Boolean(connectorInstanceId),
+    requireDeclaredStream: true,
     runId,
   };
 }
@@ -335,6 +336,7 @@ interface RecordSaveOptions {
   /** The artifact the records came from, saved with each of them. */
   readonly provenance?: { readonly acquisitionMethod: string; readonly batchId: string };
   readonly requireConnectionAdmission?: boolean;
+  readonly requireDeclaredStream?: boolean;
   readonly runId?: string | null;
 }
 

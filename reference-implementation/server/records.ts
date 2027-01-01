@@ -123,6 +123,7 @@ import {
   postgresRankFanInKeys,
   postgresReadFanInChangesWindow,
   postgresReadFanInRecordsPage,
+  withOneMoreAttempt,
   postgresReadShowsChange,
   readPostgresRecordResetGeneration,
 } from "./postgres-records.ts";
@@ -352,6 +353,11 @@ interface RecordIngestOptions {
    * true.
    */
   requireConnectionAdmission?: boolean;
+  /**
+   * The caller accepts records only for streams that the connector declares. It looked before the save; the save looks
+   * again, in its transaction. Left out by callers that store records without a declaration.
+   */
+  requireDeclaredStream?: boolean;
   /** The artifact the records came from. Saved with each accepted record, in the same transaction. */
   provenance?: RecordProvenance;
   /** See `RecordIngestOutcome.resetGeneration`; search entries are published only under it. */
@@ -1397,21 +1403,10 @@ export function drainConnectorInstanceIndexWorkForTests(timeoutMs?: number): Pro
 /**
  * Entry point for batches (device and HTTP) onto the SAME per-connector-instance
  * ordered index lane every other writer uses (`scheduleRecordIndexMaintenance`
- * for direct upsert/delete). This is
- * NOT merely a queue for throughput — the lane's strict FIFO processing (one
- * job's operation fully completes, including its actual index write, before
- * the next job's operation even starts) is what makes "the LAST job to
- * enqueue publishes the index" equivalent to "the index reflects the CURRENT
- * durable row," with no separate version check needed: every writer enqueues
- * its own index job synchronously, immediately after its OWN durable commit,
- * and durable commits for the same key are themselves strictly ordered by
- * the connector-instance write fence (in-process key gate; on Postgres, the
- * per-record `pg_advisory_xact_lock`) — so enqueue order always matches
- * commit order. A device-exporter batch that instead ran
- * `maintainRecordIndexes` inline, decoupled from this lane, could publish a
- * STALE snapshot after a same-instance direct writer's own (correctly
- * lane-ordered) publication already ran, corrupting the derived index
- * relative to the winning durable record — this closes that gap. Callers may
+ * for direct upsert/delete). The lane runs one job after the other. Order
+ * alone does not decide what is published: each publication checks, in its own
+ * transaction, that the version and the clear it was prepared under are still
+ * the stored ones. Callers may
  * await the returned promise when derived state must be ready before their
  * response, or fire-and-forget it when durable acknowledgement is the
  * contract; the latter leaves the write-time dirty scope for reconcile. See
@@ -1997,47 +1992,30 @@ async function ingestPostgresRecordGroup(
   records: readonly RecordEnvelope[],
   options: RecordIngestOptions
 ): Promise<RecordIngestOutcome[]> {
-  try {
-    return await prepareAndIngestPostgresRecordGroup(storageTarget, records, options);
-  } catch (err) {
-    // Nothing was saved in either case, and neither is about one record: the same group gets one more attempt.
-    const deadlock = (err as { code?: unknown } | null)?.code === "40P01";
-    if (!(deadlock || err instanceof DeclarationChangedError)) {
-      throw err;
-    }
-    console.warn(`[records] a group of records is saved again: ${deadlock ? "deadlock (40P01)" : "its declaration changed"}`);
-    return await prepareAndIngestPostgresRecordGroup(storageTarget, records, options);
-  }
-}
-
-async function prepareAndIngestPostgresRecordGroup(
-  storageTarget: RecordStorageTarget,
-  records: readonly RecordEnvelope[],
-  options: RecordIngestOptions
-): Promise<RecordIngestOutcome[]> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const ingestOptions = toPostgresIngestOptions(options);
-  const group = await postgresPrepareRecordGroup(
-    storageTarget,
-    records.slice(0, POSTGRES_INGEST_GROUP_MAX).map((record) => () => toPostgresRecordInput(record)),
-    ingestOptions
-  );
-  if (group.length === 0) {
+  const stored = await withOneMoreAttempt(async () => {
+    const group = await postgresPrepareRecordGroup(storageTarget, records, toPostgresRecordInput, ingestOptions);
+    if (group.length === 0) {
+      return [];
+    }
+    return withConnectorInstanceWrite(
+      connectorInstanceId,
+      async () => {
+        if (options.requireConnectionAdmission) {
+          await assertConnectorInstanceWritable(connectorInstanceId);
+          await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
+        }
+        return postgresIngestRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
+      },
+      undefined,
+      { phase: "ingest-record-group", purpose: "record_save" }
+    );
+  }, true);
+  if (stored.length === 0) {
     return [];
   }
-  const stored = await withConnectorInstanceWrite(
-    connectorInstanceId,
-    async () => {
-      if (options.requireConnectionAdmission) {
-        await assertConnectorInstanceWritable(connectorInstanceId);
-        await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
-      }
-      return postgresIngestRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
-    },
-    undefined,
-    { phase: "ingest-record-group", purpose: "record_save" }
-  );
   if (stored.some((outcome) => outcome.changed)) {
     // The same marks as after one record, once for the group.
     await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
@@ -2104,7 +2082,7 @@ export async function ingestRecords(
   storageTarget: RecordStorageTarget,
   records: readonly RecordEnvelope[],
   afterRecord?: RecordIngestAfterRecord,
-  options: Pick<RecordIngestOptions, "provenance" | "requireConnectionAdmission" | "runId"> = {}
+  options: Pick<RecordIngestOptions, "provenance" | "requireConnectionAdmission" | "requireDeclaredStream" | "runId"> = {}
 ): Promise<RecordIngestBatchOutcome[]> {
   const coordinationConnectorId = connectorIdForStorageTarget(storageTarget);
   const coordinationInstanceId = resolveStorageConnectorInstanceId(storageTarget, coordinationConnectorId);
@@ -2341,9 +2319,9 @@ async function ingestRecordsWithinCoordinator(
   storageTarget: RecordStorageTarget,
   records: readonly RecordEnvelope[],
   afterRecord: RecordIngestAfterRecord | undefined,
-  { provenance, requireConnectionAdmission, runId }: Pick<
+  { provenance, requireConnectionAdmission, requireDeclaredStream, runId }: Pick<
     RecordIngestOptions,
-    "provenance" | "requireConnectionAdmission" | "runId"
+    "provenance" | "requireConnectionAdmission" | "requireDeclaredStream" | "runId"
   >
 ): Promise<IngestRecordsWithinCoordinatorResult> {
   const outcomes: Array<RecordIngestBatchOutcome | undefined> = new Array(records.length);
@@ -2361,6 +2339,7 @@ async function ingestRecordsWithinCoordinator(
     // closes the delete-or-revoke/write TOCTOU for every record, not
     // just the first.
     ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
+    ...(requireDeclaredStream ? { requireDeclaredStream } : {}),
     ...(provenance ? { provenance } : {}),
     ...(runId ? { runId } : {}),
   };
@@ -2432,7 +2411,11 @@ async function ingestRecordsWithinCoordinator(
     if (savesGroups && index >= singleUntil) {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: versions follow the order of the batch.
-        const saved = await ingestPostgresRecordGroup(storageTarget, records.slice(index), perRecordOptions);
+        const saved = await ingestPostgresRecordGroup(
+          storageTarget,
+          records.slice(index, index + POSTGRES_INGEST_GROUP_MAX),
+          perRecordOptions
+        );
         if (saved.length > 0) {
           for (const [offset, outcome] of saved.entries()) {
             outcomes[index + offset] = outcome;
@@ -2465,7 +2448,7 @@ async function ingestRecordsWithinCoordinator(
       noteChanged(index, outcome);
     } catch (err) {
       const error = noteFailure(err, record);
-      if (savesGroups && !isOneRecordsFailure(err)) {
+      if (!(backendIsSqlite || isOneRecordsFailure(err))) {
         endBatch(error);
         break;
       }
@@ -2586,6 +2569,7 @@ function toPostgresIngestOptions(options: RecordIngestOptions) {
     ...(options.deviceReservation ? { deviceReservation: options.deviceReservation } : {}),
     ...(options.provenance ? { provenance: options.provenance } : {}),
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
+    ...(options.requireDeclaredStream ? { requireDeclaredStream: true } : {}),
     ...(options.runId ? { runId: options.runId } : {}),
   };
 }
@@ -2826,6 +2810,10 @@ async function ingestSqliteRecord(
     consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
     const declared = getDeclaredStream(connectorId, stream);
+    // No `await` from here to the end of the write, so the declaration cannot change in between.
+    if (options.requireDeclaredStream && !declared) {
+      throw new DeclarationChangedError();
+    }
     primaryKey = normalizePrimaryKey(declared?.primary_key);
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;

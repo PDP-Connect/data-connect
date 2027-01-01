@@ -53,6 +53,8 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const STREAM = "items";
+/** What the route is told the connector declares, as it is stored. */
+const DECLARATION = JSON.stringify({ streams: [{ name: STREAM }] });
 const RUN_TERMINAL_RE = /run .* is already terminal/;
 const IDENTITY_MISMATCH_RE = /key and data\.id disagree/;
 const PUBLIC_MESSAGE = "Ingest failed due to a transient storage error; retry later.";
@@ -71,8 +73,8 @@ function freshDb(t: TestContext): void {
 function seedActiveConnection(connectorId: string, connectorInstanceId: string): void {
   const now = new Date().toISOString();
   getDb()
-    .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)")
-    .run(connectorId, now);
+    .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+    .run(connectorId, DECLARATION, now);
   getDb()
     .prepare(
       `INSERT INTO connector_instances(
@@ -403,8 +405,9 @@ test("typed 503: ingest_batch_storage_error maps to HTTP 503 in the status table
 
 async function seedActiveConnectionPostgres(connectorId: string, connectorInstanceId: string): Promise<void> {
   const now = new Date().toISOString();
-  await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}', $2)", [
+  await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2, $3)", [
     connectorId,
+    DECLARATION,
     now,
   ]);
   await postgresQuery(

@@ -831,9 +831,8 @@ export async function executeRecordsIngest(
 
   // At least one line failed systemically (retryable: true) — a storage or
   // coordination failure that never proved that line's OWN data invalid.
-  // This is thrown AFTER every per-record write already ran to completion
-  // (each record's durable write is its own independent transaction; a later
-  // record's failure never rolls back an earlier one), so any records that
+  // This is thrown AFTER the saves ended (in groups or one by one; a later
+  // failure never rolls back an earlier group), so any records that
   // committed durably or failed permanently in the SAME batch stay exactly
   // as they are — this only changes what the HTTP RESPONSE reports. A caller
   // that trusts a 2xx status as its success signal (the runtime's ingest

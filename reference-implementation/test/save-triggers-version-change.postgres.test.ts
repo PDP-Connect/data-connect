@@ -54,15 +54,17 @@ async function startThisServer(client: pg.Client): Promise<void> {
   await installPostgresRecordLiveCounts(SCOPE, connection);
 }
 
+const insertRecords = (prefix: string, from: number, to: number) => `INSERT INTO records
+      (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, version, deleted)
+    SELECT 'probe', '${SOURCE}', 'messages', '${prefix}' || i, '${prefix}' || i, '{}'::jsonb, '${NOW}', 1, FALSE
+      FROM generate_series(${from}, ${to}) AS i`;
+
 let nextKey = 0;
 /** New records, an upsert that revives and adds, tombstones and deletes: each statement must be counted once. */
 async function writeAndCheck(client: pg.Client, label: string): Promise<void> {
   const first = nextKey;
   nextKey += 10;
-  const insert = (from: number, to: number) => `INSERT INTO records
-      (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, version, deleted)
-    SELECT 'probe', '${SOURCE}', 'messages', 'k' || i, 'k' || i, '{}'::jsonb, '${NOW}', 1, FALSE
-      FROM generate_series(${from}, ${to}) AS i`;
+  const insert = (from: number, to: number) => insertRecords("k", from, to);
   const revision = async () =>
     BigInt((await client.query("SELECT source_revision::text AS r FROM connector_instances")).rows[0].r);
   for (const sql of [
@@ -107,10 +109,17 @@ test("the save triggers go forward, back and forward again, with and without the
            VALUES ($1, 'owner_local', 'probe', 'probe', 'active', 'account', $1, '{}', $2, $2)`,
           [SOURCE, NOW]
         );
+        // Records from before the counts: the seed keeps them as an offset.
+        await client.query("ALTER TABLE records DISABLE TRIGGER pdpp_record_live_counts_insert");
+        await client.query(insertRecords("early", 1, 3));
+        await client.query("ALTER TABLE records ENABLE TRIGGER pdpp_record_live_counts_insert");
         const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
         assert.equal(await seedPostgresRecordLiveCounts(SCOPE, pool, SOURCE, NOW), "seeded");
         await pool.end();
         const seeds = await seededAt(client);
+        assert.deepEqual((await client.query("SELECT stream, delta::int AS delta FROM record_live_count_offsets")).rows, [
+          { delta: 3, stream: "messages" },
+        ]);
         assert.deepEqual(await triggersOnRecords(client), STATEMENT_TRIGGERS);
         await writeAndCheck(client, "this version");
 
@@ -120,6 +129,23 @@ test("the save triggers go forward, back and forward again, with and without the
         assert.deepEqual(await seededAt(client), seeds, "going back keeps the saved counts");
         await client.query(GO_BACK);
         assert.deepEqual(await triggersOnRecords(client), ROW_TRIGGERS, "a second run of the script changes nothing");
+
+        // Somebody still reads one of the last tables that the update locks: it gives up, and nothing is half changed.
+        const reader = new pg.Client({ connectionString: databaseUrl });
+        await reader.connect();
+        try {
+          await reader.query("BEGIN");
+          await reader.query("SELECT count(*) FROM manifest_write_violations");
+          await assert.rejects(startThisServer(client), { code: "55P03" });
+          assert.deepEqual(await triggersOnRecords(client), ROW_TRIGGERS);
+          await writeAndCheck(client, "after an update that could not get its locks");
+        } finally {
+          await reader.end();
+        }
+
+        // A start that stops between its two steps leaves one kind of trigger for each of the two facts.
+        await ensurePostgresConnectorSummarySourceRevisionPrimitive(SCOPE, client as unknown as pg.PoolClient);
+        await writeAndCheck(client, "between the two steps");
 
         await startThisServer(client);
         assert.deepEqual(await triggersOnRecords(client), STATEMENT_TRIGGERS);
@@ -135,6 +161,60 @@ test("the save triggers go forward, back and forward again, with and without the
         await startThisServer(client);
         assert.deepEqual(await triggersOnRecords(client), STATEMENT_TRIGGERS);
         await writeAndCheck(client, "forward after that");
+      } finally {
+        await client.end();
+      }
+    }
+  );
+});
+
+test("a change at or below the boundary of a part-finished repair ends it, and a change above it does not", {
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  await withTemporaryPostgresDatabase(
+    { connectionString: configuredPostgresTestUrl as string, databaseName: "save-triggers-repair-boundary" },
+    async (databaseUrl) => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await closePostgresStorage();
+      closeDb();
+      const client = new pg.Client({ connectionString: databaseUrl });
+      await client.connect();
+      try {
+        await client.query("INSERT INTO connectors (connector_id, manifest, created_at) VALUES ('probe', '{}', $1)", [NOW]);
+        await client.query(
+          `INSERT INTO connector_instances (connector_instance_id, owner_subject_id, connector_id, display_name, status,
+             source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+           VALUES ($1, 'owner_local', 'probe', 'probe', 'active', 'account', $1, '{}', $2, $2)`,
+          [SOURCE, NOW]
+        );
+        const upsert = "ON CONFLICT (connector_instance_id, stream, record_key) DO UPDATE SET version = records.version + 1";
+        const chunks = async () => Number((await client.query("SELECT count(*) AS n FROM connector_summary_evidence_repair_chunk")).rows[0].n);
+        for (const [name, sql, kept] of [
+          ["new records", insertRecords("new", 1, 2), 1],
+          ["a change above the boundary", "UPDATE records SET version = version + 1 WHERE record_key = 'r3'", 1],
+          ["a change at the boundary", "UPDATE records SET version = version + 1 WHERE record_key = 'r2'", 0],
+          ["changes on both sides", "UPDATE records SET version = version + 1", 0],
+          ["an upsert of new and repaired records", `${insertRecords("r", 1, 4)} ${upsert}`, 0],
+          ["a delete above the boundary", "DELETE FROM records WHERE record_key = 'r3'", 1],
+          ["a delete below the boundary", "DELETE FROM records WHERE record_key = 'r1'", 0],
+          ["a change that matches nothing", "DELETE FROM records WHERE record_key = 'absent'", 1],
+          ["TRUNCATE", "TRUNCATE records", 0],
+        ] as const) {
+          // biome-ignore lint/performance/noAwaitInLoops: each change starts from the same rows and is undone.
+          await client.query("BEGIN");
+          await client.query(insertRecords("r", 1, 3));
+          await client.query(
+            `INSERT INTO connector_summary_evidence_repair_chunk(connector_instance_id, resume_after_id, accumulator_json,
+               source_revision, started_at, updated_at)
+             SELECT $1, id, '{}', '0', $2, $2 FROM records WHERE record_key = 'r2'`,
+            [SOURCE, NOW]
+          );
+          assert.equal(await chunks(), 1);
+          await client.query(sql);
+          assert.equal(await chunks(), kept, name);
+          await client.query("ROLLBACK");
+        }
       } finally {
         await client.end();
       }
