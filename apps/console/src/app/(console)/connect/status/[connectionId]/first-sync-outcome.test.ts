@@ -103,6 +103,22 @@ test("schedule sentence distinguishes hourly, daily, manual, and unknown", () =>
   assert.equal(scheduleSentence("Amazon", { ...hourly, ineligibility_reason: "policy" }), null);
 });
 
+test("in the desktop app a promised next sync says what it needs, and only a promised one does", () => {
+  const needs = /DataConnect checks Amazon about every hour\. It can do that only while your computer is awake and DataConnect is running\. To start it by itself after a restart, turn on “Launch at login” in the DataConnect app, in Settings, under This computer\.$/;
+  const here = firstSyncOutcome(status(), "Amazon", { ...withOrders, onThisComputer: true });
+  assert.match(String(here.note), needs);
+  assert.equal(here.syncsWhileRunning, true);
+  for (const other of [
+    firstSyncOutcome(status(), "Amazon", withOrders),
+    firstSyncOutcome(status(), "Amazon", { ...withOrders, onThisComputer: true, schedule: null }),
+    firstSyncOutcome(status(), "Amazon", { ...withOrders, onThisComputer: true, schedule: undefined }),
+    firstSyncOutcome(status({ setup_kind: "manual_upload" }), "Amazon", { ...withOrders, onThisComputer: true }),
+  ]) {
+    assert.doesNotMatch(String(other.note), /Launch at login/);
+    assert.equal(other.syncsWhileRunning, undefined);
+  }
+});
+
 test("a verified import shows what was copied and how to update it", () => {
   const outcome = firstSyncOutcome(status({ setup_kind: "manual_upload" }), "Amazon", withOrders);
   assert.equal(outcome.title, "Import complete.");

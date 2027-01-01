@@ -501,7 +501,7 @@ export const ADD_SOURCE_COPY = {
   catalogBusy: "DataConnect is already checking the list of data sources.",
   catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",
-  computerSetupNote: "These run a short command on the computer that has the data.",
+  computerSetupNote: "For people who use the Terminal. These need Node.js and a command you paste there.",
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a data source",

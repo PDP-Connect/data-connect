@@ -18,7 +18,7 @@ test("desktop password branches control the command", () => {
   assert.match(render("set"), /aria-label="Command"/);
   assert.match(render("missing"), /Choose a password/);
   assert.doesNotMatch(render("missing"), /aria-label="Command"/);
-  assert.match(render("missing"), /An app may ask for this password when you sign in\. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess\./);
+  assert.match(render("missing"), /Your browser asks for this password when you connect an app, and so does your phone\. Keep it where you can find it\. With remote access on, anyone with your address can reach the sign-in page, so choose one that is hard to guess\./);
   assert.match(render("unknown"), /DataConnect could not check whether a password is set\./);
   assert.match(render("unknown"), /Check again/);
   assert.match(render("unknown"), /aria-label="Command"/);

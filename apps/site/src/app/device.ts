@@ -32,12 +32,13 @@ export interface ChipReport {
 
 /**
  * Whether the browser says outright that this Mac has an Intel chip. Every Mac browser's agent says "Intel", Apple chip or not, so only the
- * report counts; without one the answer is no, and the page offers the Apple chip's file with the Intel one beside it.
+ * report counts. Undefined when the browser does not tell: the page then offers the Apple chip's file, and says where a person sees which chip they have.
  */
-export async function saysIntel(report: ChipReport | undefined): Promise<boolean> {
+export async function saysIntel(report: ChipReport | undefined): Promise<boolean | undefined> {
   try {
-    return (await report?.getHighEntropyValues(["architecture"]))?.architecture === "x86";
+    const architecture = (await report?.getHighEntropyValues(["architecture"]))?.architecture;
+    return architecture ? architecture === "x86" : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }

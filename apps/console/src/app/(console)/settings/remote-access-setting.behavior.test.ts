@@ -135,7 +135,7 @@ test("Off lists the ways as the server gave them, and Turn on sends the chosen w
       assert.match(text(), /Choose a way/u);
       assert.ok(text().indexOf("Temporary address") < text().indexOf("Tailscale"));
       assert.match(text(), /Works from the internet/u);
-      assert.match(text(), /Works on your devices/u);
+      assert.match(text(), /Works on devices in your Tailscale network/u);
       assert.equal(count("/start"), 0, "nothing starts without a click");
       const tailscale = [...document.querySelectorAll("button")].find((node) => node.getAttribute("aria-label") === "Turn on Tailscale");
       assert.ok(tailscale);
@@ -669,6 +669,7 @@ test("On shows the address with Copy, where it works from and when it was checke
       assert.match(text(), /On · Works from the internet · checked/u);
       assert.ok(text().includes("https://maple.example.test"));
       assert.ok(document.querySelector(".rr-g-copy"));
+      assert.match(text(), /On your phone, open this address in the browser and sign in with your DataConnect password\./u);
       assert.doesNotMatch(text(), /Choose a way/u);
       await press("Copy");
       assert.deepEqual(written, ["https://maple.example.test"]);

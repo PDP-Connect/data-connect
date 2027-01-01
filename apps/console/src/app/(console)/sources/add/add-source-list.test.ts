@@ -424,7 +424,7 @@ test("a server with only computer services still draws the list, with no heading
   const html = renderWithEarly(React.createElement(AddSourceList, { model: onlyComputerSetup, query: "" }));
   assert.match(html, /data-testid="add-source-list"/);
   assert.match(html, /Claude Code/);
-  assert.match(html, /run a short command on the computer that has the data/);
+  assert.match(html, /These need Node\.js and a command you paste there/);
   assert.equal(html.includes("On another computer"), false);
 });
 

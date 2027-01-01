@@ -646,12 +646,15 @@ export function createConnectionFileUploads(baseDir: string, {
       return lockOwned(source, id, async () => {
         const upload = await requireOwned(source, id);
         const progress = upload.folder;
-        if (!progress || upload.state !== "uploading" || progress.manifest_index !== progress.file_count ||
-          progress.index === progress.file_count) {
+        if (!progress || upload.state !== "uploading" || progress.manifest_index !== progress.file_count) {
           throw new ConnectionFileUploadError(409, "upload_not_writable", "This folder is no longer accepting uploads.");
         }
+        // Before the check below: the last part can arrive twice when its answer was lost.
         if (index !== progress.index || offset !== progress.offset) {
           throw new ConnectionFileUploadError(409, "upload_offset_mismatch", "The upload has moved on. Read its current progress and continue.");
+        }
+        if (progress.index === progress.file_count) {
+          throw new ConnectionFileUploadError(409, "upload_not_writable", "This folder is no longer accepting uploads.");
         }
         const remaining = Math.min(CONNECTION_UPLOAD_CHUNK_BYTES, progress.total_bytes - (progress.omitted_bytes ?? 0) - progress.received_bytes);
         if (await freeBytes(root) < headroom + BigInt(remaining)) {

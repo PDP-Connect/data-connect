@@ -124,6 +124,8 @@ export interface FirstSyncOutcome {
   readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null; readonly done?: RunProgress | null };
   /** The heading over `collected`: records that finished arriving, or records so far. */
   readonly collectedLabel?: string;
+  /** The note promises a next sync that comes only while the desktop app runs on this computer. */
+  readonly syncsWhileRunning?: boolean;
 }
 
 const ADD_ANOTHER: OutcomeLink = { href: dashboardRoutes.section.addSource, label: words.addAnother, quiet: true };
@@ -691,12 +693,17 @@ export function firstSyncOutcome(
     };
   }
   if (open) {
+    const schedule = scheduleSentence(name, facts.schedule);
+    const syncsWhileRunning = status.setup_kind !== "manual_upload" && facts.onThisComputer === true &&
+      schedule !== null && scheduleState(facts.schedule).kind === "scheduled";
     return {
       kind: "worked",
       title: status.setup_kind === "manual_upload" ? words.importComplete : words.ready(name),
       collected,
       ...notCopied,
-      note: status.setup_kind === "manual_upload" ? words.importUpdate : scheduleSentence(name, facts.schedule),
+      note: status.setup_kind === "manual_upload" ? words.importUpdate
+        : syncsWhileRunning ? `${schedule} ${words.onlyWhileRunning}` : schedule,
+      ...(syncsWhileRunning ? { syncsWhileRunning } : {}),
       ...afterRecords(open, [ADD_ANOTHER]),
     };
   }

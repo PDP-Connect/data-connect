@@ -361,7 +361,17 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       abort.signal.throwIfAborted();
       reading = true;
       setFolderChoice({ phase: "counting", count: 0 });
-      const resume = await transfer.prepareFolderResume(abort.signal);
+      let resume: Awaited<ReturnType<typeof transfer.prepareFolderResume>>;
+      try {
+        resume = await transfer.prepareFolderResume(abort.signal);
+      } catch {
+        // The server's list could not be read. The browser did open the folder, so its window stays on offer.
+        if (abort.signal.aborted) return;
+        setFolderChoice(null);
+        setFolderError(fileUploadCopy.stopped);
+        transfer.retryLoad();
+        return;
+      }
       const { files, count, unreadable } = await listImportFolder(directory, abort.signal,
         (found) => setFolderChoice({ phase: "counting", count: found }), resume?.settledPaths);
       abort.signal.throwIfAborted();
@@ -623,6 +633,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                     ? "Choose the same " + (resumeZip ? "ZIP" : "folder") + " again to go on. What is saved isn’t sent again."
                     : resumeZip ? "Choose the ZIP again." : "Choose the folder again."}{canCount || resumeZip ? "" : " Your browser has to open the whole folder again first."}</p>
                   {receiptProgress > 0 ? <p>You can do that now, or in the next 7 days under Data sources &gt; {source}. After that, the upload starts from the beginning.</p> : null}
+                  {upload?.folder && upload.folder.manifest_index === upload.folder.file_count
+                    ? <p>{fileUploadCopy.addedSince}</p> : null}
                 </>
               ) : copiedFolder ? <p>{sharedZip ? "Choose a ZIP of the folder you copied." : "Choose the folder you copied from the phone."}</p>
                 : <Paragraphs text={methods.folder?.detail} />}

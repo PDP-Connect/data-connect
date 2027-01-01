@@ -82,6 +82,45 @@ function loadStateOf(...queries: Array<{ data: unknown; isError: boolean }>): Lo
   return queries.some(query => query.isError) ? "failed" : "loading"
 }
 
+/** The one "Launch at login" switch: Settings shows it, and so does the question after a first sync. */
+export function LaunchAtLoginSwitch({ applying, disabled, enabled, known, onChange }: {
+  applying: boolean
+  disabled: boolean
+  enabled: boolean
+  /** False while the desktop app has not said how it is set: then the switch claims nothing. */
+  known: boolean
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <label className="flex min-h-11 items-start gap-3" htmlFor="autostart-enabled">
+      <input
+        checked={known && enabled}
+        disabled={disabled}
+        id="autostart-enabled"
+        onChange={event => onChange(event.currentTarget.checked)}
+        type="checkbox"
+      />
+      <span className="grid gap-1">
+        <Caption className="font-medium text-foreground">
+          Launch at login
+          {known && applying ? (
+            <span
+              className="ml-2 font-normal text-muted-foreground"
+              data-testid="autostart-applying"
+            >
+              Applying…
+            </span>
+          ) : null}
+        </Caption>
+        <Caption className="text-muted-foreground">
+          Start DataConnect automatically when you sign in to this computer.
+          {known ? " Off by default." : null}
+        </Caption>
+      </span>
+    </label>
+  )
+}
+
 export function DesktopSettingsSetting({
   loadAppConfig: suppliedLoadAppConfig,
   saveAppConfigField: suppliedSaveAppConfigField,
@@ -179,32 +218,13 @@ export function DesktopSettingsSetting({
           desktopUnavailable && "opacity-60"
         )}
       >
-        <label className="flex min-h-11 items-start gap-3" htmlFor="autostart-enabled">
-          <input
-            checked={autostartStateKnown && autostartEnabled}
-            disabled={autostartMutation.isPending || !autostartStateKnown}
-            id="autostart-enabled"
-            onChange={event => toggleAutostart(event.currentTarget.checked)}
-            type="checkbox"
-          />
-          <span className="grid gap-1">
-            <Caption className="font-medium text-foreground">
-              Launch at login
-              {autostartStateKnown && autostartApplying ? (
-                <span
-                  className="ml-2 font-normal text-muted-foreground"
-                  data-testid="autostart-applying"
-                >
-                  Applying…
-                </span>
-              ) : null}
-            </Caption>
-            <Caption className="text-muted-foreground">
-              Start DataConnect automatically when you sign in to this computer.
-              {autostartStateKnown ? " Off by default." : null}
-            </Caption>
-          </span>
-        </label>
+        <LaunchAtLoginSwitch
+          applying={autostartApplying}
+          disabled={autostartMutation.isPending || !autostartStateKnown}
+          enabled={autostartEnabled}
+          known={autostartStateKnown}
+          onChange={toggleAutostart}
+        />
         {autostartNotReported ? (
           <div className="rr-g-buttons" data-testid="autostart-unknown">
             <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read this setting.</p>
@@ -238,7 +258,7 @@ export function DesktopSettingsSetting({
             </Caption>
             <Caption className="text-muted-foreground">
               Start with the window hidden at startup. DataConnect keeps
-              running in the tray; open it from there. Off by default.
+              running in the menu bar or tray; open it from there. Off by default.
             </Caption>
           </span>
         </label>
@@ -263,9 +283,9 @@ export function DesktopSettingsSetting({
               Keep running when the window is closed
             </Caption>
             <Caption className="text-muted-foreground">
-              Closing the window hides it to the tray instead of quitting.
+              Closing the window hides it to the menu bar or tray instead of quitting.
               DataConnect and its data sources stay active; quit
-              from the tray menu to stop them. On by default.
+              from that icon’s menu to stop them. On by default.
             </Caption>
           </span>
         </label>

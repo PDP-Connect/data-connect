@@ -30,7 +30,7 @@ test("no answer yet is unknown; no route is Off with the ways in the order the s
   if (view.screen !== "off") return;
   assert.deepEqual(view.ways.map((row) => [row.id, row.need, row.heading]), [
     ["a:session", "internet", "Works from the internet"],
-    ["b:attached", "tailnet", "Works on your devices"],
+    ["b:attached", "tailnet", "Works on devices in your Tailscale network"],
   ]);
   assert.equal(view.turnOnLabel, "Turn on");
   assert.equal(view.notice, null);
@@ -170,7 +170,7 @@ test("on shows the address, where it works from and when it was checked", () => 
   assert.equal(view.where, "Works from the internet");
   assert.match(view.checked ?? "", /^checked .*ago$/u);
   const tailnet = remoteAccessView(input({ state: stateOf(onAt("https://x.ts.net", { reach: "tailnet", check: { vantage: "tailnet", streaming: false } })) }));
-  assert.ok(tailnet.screen === "on" && tailnet.where === "Works on your devices");
+  assert.ok(tailnet.screen === "on" && tailnet.where === "Works on devices in your Tailscale network");
   const lan = remoteAccessView(input({ state: stateOf(onAt("https://x.local", { reach: "lan", check: { vantage: "lan", streaming: false } })) }));
   assert.ok(lan.screen === "on" && lan.where === "Works on this network");
   const here = remoteAccessView(input({ state: stateOf(onAt("https://x.example.test", { check: { vantage: "this-device", streaming: false } })) }));

@@ -72,8 +72,8 @@ test("a Mac is Intel only when the browser's own report says so", async () => {
   const report = (architecture: string) => ({ getHighEntropyValues: async () => ({ architecture }) });
   assert.equal(await saysIntel(report("x86")), true);
   assert.equal(await saysIntel(report("arm")), false);
-  assert.equal(await saysIntel(report("")), false);
+  assert.equal(await saysIntel(report("")), undefined);
   // Safari and Firefox have no report, and a browser may refuse to give one.
-  assert.equal(await saysIntel(undefined), false);
-  assert.equal(await saysIntel({ getHighEntropyValues: () => Promise.reject(new Error("refused")) }), false);
+  assert.equal(await saysIntel(undefined), undefined);
+  assert.equal(await saysIntel({ getHighEntropyValues: () => Promise.reject(new Error("refused")) }), undefined);
 });

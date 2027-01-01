@@ -25,7 +25,12 @@ Choose an installer from the [latest release](https://github.com/PDP-Connect/dat
 If macOS blocks the app, you have a file without `_signed` in its name. Delete
 that app and use the `_signed.dmg` file.
 
-Download a new installer when you want to update the app.
+Then open DataConnect and choose **Add a data source**. Next:
+[connect an assistant](#connect-an-assistant). You can skip the server part.
+
+DataConnect does not tell you about new versions. To update, quit it
+(**Settings > This computer > Quit DataConnect**), download the new installer
+and replace the app. Your data stays.
 
 ## Run on your own server
 
