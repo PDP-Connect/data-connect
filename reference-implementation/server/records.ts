@@ -125,6 +125,7 @@ import {
   postgresReadFanInRecordsPage,
   withOneMoreAttempt,
   postgresReadShowsChange,
+  readPostgresDeclarationRevision,
   readPostgresRecordResetGeneration,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
@@ -321,6 +322,7 @@ interface AttemptStreamFacts {
   semanticFields?: string[];
 }
 interface AttemptContext {
+  declarationRevision?: string | null;
   streams?: Record<string, AttemptStreamFacts>;
 }
 type DeviceReservation = Record<string, unknown> & {
@@ -2558,7 +2560,10 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
       ...(facts.primaryKey === undefined ? {} : { primaryKey: facts.primaryKey }),
     };
   }
-  return { streams };
+  return {
+    ...(context.declarationRevision === undefined ? {} : { declarationRevision: context.declarationRevision }),
+    streams,
+  };
 }
 
 function toPostgresIngestOptions(options: RecordIngestOptions) {
@@ -2804,13 +2809,17 @@ async function ingestSqliteRecord(
   let appendOnly: boolean;
   let consentTimeField: string | null | undefined;
   let primaryKey: unknown;
+  // No `await` from here to the end of the write, so the declaration cannot change in between.
   if (options.attemptContext) {
+    const { declarationRevision } = options.attemptContext;
+    if (declarationRevision !== undefined && declarationRevision !== storedSqliteDeclaration(connectorId)) {
+      throw new DeclarationChangedError();
+    }
     primaryKey = attemptStreamFacts?.primaryKey ?? [];
     appendOnly = attemptStreamFacts?.appendOnly === true;
     consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
     const declared = getDeclaredStream(connectorId, stream);
-    // No `await` from here to the end of the write, so the declaration cannot change in between.
     if (options.requireDeclaredStream && !declared) {
       throw new DeclarationChangedError();
     }
@@ -10539,6 +10548,17 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
   return { streams: streamOutcomes, updated };
 }
 
+function storedSqliteDeclaration(connectorId: string): string | null {
+  return getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId])?.manifest ?? null;
+}
+
+/** See DeviceAttemptContext.declarationRevision. SQLite has no mark of a row's version; there it is the stored text. */
+export async function getConnectorDeclarationRevision(connectorId: string): Promise<string | null> {
+  return isPostgresStorageBackend()
+    ? await readPostgresDeclarationRevision({ query: postgresQuery }, connectorId)
+    : storedSqliteDeclaration(connectorId);
+}
+
 // The stream as the connector's manifest declares it, or null when the manifest or the stream is unavailable. One read
 // gives a write its identity rule and its append-only rule. Without a declared primary key, assertRecordIdentity falls
 // back to `data.id`; both stores share that guard.
@@ -10546,12 +10566,12 @@ function getDeclaredStream(
   connectorId: string,
   streamName: string
 ): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
-  const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
-  if (!row?.manifest) {
+  const stored = storedSqliteDeclaration(connectorId);
+  if (!stored) {
     return null;
   }
   try {
-    const manifest: StoredManifest = JSON.parse(row.manifest);
+    const manifest: StoredManifest = JSON.parse(stored);
     return manifest.streams?.find((candidate) => candidate?.name === streamName) ?? null;
   } catch {
     return null;

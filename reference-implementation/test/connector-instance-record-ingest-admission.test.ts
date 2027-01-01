@@ -411,6 +411,8 @@ async function seedPostgres(connectorInstanceId: string) {
     "INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3) ON CONFLICT(connector_id) DO NOTHING",
     [CONNECTOR_ID, JSON.stringify(manifest()), NOW]
   );
+  // Each test stores the declaration anew, without registerConnector: forget the one from the test before.
+  postgresRecordsModule.invalidatePostgresRecordManifestCache(CONNECTOR_ID);
   const store = createPostgresConnectorInstanceStore();
   await store.upsert({
     connectorId: CONNECTOR_ID,
@@ -552,6 +554,8 @@ test("Postgres: transaction-native admission holds the connector row against a c
           ) {
             return;
           }
+          // Only the first attempt waits: a save that is prepared again gets here a second time.
+          postgresRecordsModule.__setPostgresAdmissionLockedPhaseHookForTest(null);
           resolve();
           await new Promise<void>((resume) => {
             releaseWriter = resume;

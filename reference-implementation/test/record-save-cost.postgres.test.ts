@@ -17,6 +17,7 @@ import { issueOwnerToken, registerConnector } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWorkForTests } from "../server/records.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -27,8 +28,6 @@ const OWNER = "owner_local";
 const NOW = "2026-12-07T12:00:00.000Z";
 const BATCH_LINES = 500;
 const BATCHES = Number(process.env.PDPP_RECORD_SAVE_COST_BATCHES ?? 3);
-
-type Server = Awaited<ReturnType<typeof startServer>> & Record<"asServer" | "rsServer", { closeAllConnections: () => void }>;
 
 /** What the server asks of the database while `run` runs. */
 async function watchStatements<T>(run: () => Promise<T>) {
@@ -93,7 +92,7 @@ test("an import costs much less than one transaction, one declaration read and o
         quiet: true,
         rsPort: 0,
         storageBackend: "postgres",
-      })) as unknown as Server;
+      })) as TestServer;
       const backup = new pg.Client({ connectionString: databaseUrl });
       try {
         await registerConnector(
@@ -199,12 +198,7 @@ test("an import costs much less than one transaction, one declaration read and o
         }
       } finally {
         await backup.end();
-        server.schedulerManager?.stop?.();
-        for (const http of [server.asServer, server.rsServer]) {
-          http.closeAllConnections();
-          // biome-ignore lint/performance/noAwaitInLoops: the second server closes the storage.
-          await new Promise<void>((resolve) => http.close(() => resolve()));
-        }
+        await closeTestServer(server);
       }
     }
   );

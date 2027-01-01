@@ -2758,7 +2758,7 @@ async function runManifestRegistrationOracle(driver: Driver): Promise<void> {
 
   // This is the literal mid-prefix drift case: M2 is persisted after record
   // zero and before record one. Registration is paused only after persistence
-  // so the held M1 attempt reaches its generation-fenced acceptance and fails;
+  // so the held M1 attempt is refused at its next save;
   // its real backfills then finish before the no-prefix-replay retry.
   const midDevice = await driver.enroll("manifest-mid-prefix");
   await driver.registerManifest(m1);
@@ -2796,11 +2796,11 @@ async function runManifestRegistrationOracle(driver: Driver): Promise<void> {
   const midOutcome = mustExist(await driver.outcome(midDevice, midRequest.batch_id), "mid outcome must exist");
   assert.deepEqual(
     { acceptedAt: midOutcome.accepted_at, prefix: midOutcome.durable_prefix_count, status: midOutcome.status },
-    { acceptedAt: null, prefix: 2, status: "processing" }
+    { acceptedAt: null, prefix: 1, status: "processing" }
   );
   assert.equal(await driver.changes(midDevice.connector_instance_id, "manifest-mid-prefix"), 1);
-  assert.equal(await driver.changes(midDevice.connector_instance_id, "manifest-mid-suffix"), 1);
-  assert.deepEqual(notificationVersions(midNotifications), [1, 2]);
+  assert.equal(await driver.changes(midDevice.connector_instance_id, "manifest-mid-suffix"), 0, "nothing more is saved under M1");
+  assert.deepEqual(notificationVersions(midNotifications), [1]);
   assert.equal((await driver.ingest(midDevice, midRequest)).status, 201);
   await assertM2GenerationFinal(driver, {
     device: midDevice,
@@ -4997,6 +4997,71 @@ async function runLateSaveAfterRestartOracle(driver: Driver): Promise<void> {
   assert.ok(await driver.record(id, "late"), "the record that became usable is not hidden");
 }
 
+/** The declaration changes while a batch waits between its reservation and its first save: nothing is saved by the old one. */
+async function runDeclarationChangeAfterReservationOracle(driver: Driver): Promise<void> {
+  const changes: [string, ManifestMutation][] = [
+    ["keeps first copies", (messages) => {
+      messages.semantics = "append_only";
+    }],
+    ["loses the stream", (messages, manifest) => {
+      manifest.streams = manifest.streams.filter((stream) => stream !== messages);
+      // What is left may not refer to it.
+      Reflect.deleteProperty(manifest, "profiles");
+      for (const stream of manifest.streams) {
+        Reflect.deleteProperty(stream.query ?? {}, "expand");
+        Reflect.deleteProperty(stream, "relationships");
+      }
+    }],
+  ];
+  for (const count of [1, 20]) {
+    for (const [name, change] of changes) {
+      // biome-ignore-start lint/performance/noAwaitInLoops: each case changes the one stored declaration.
+      const device = await enrollConfiguredDevice(driver, `declaration-${count}-${name}`);
+      const id = device.connector_instance_id;
+      const send = (text: string) => Array.from({ length: count }, (_, index) => deviceRecord(`key-${index}`, text));
+      assert.equal((await driver.ingest(device, batch(device, nextId("declaration"), send("first")))).status, 201);
+      const before = structuredClone(await driver.manifest()) as ConnectorManifestMutable;
+      const after = structuredClone(before);
+      change(mustExist(after.streams.find((stream) => stream.name === "messages"), "messages"), after);
+      const request = batch(device, nextId("declaration"), send("second"), 2);
+      let changed = false;
+      __setDeviceIngestPhaseFaultHookForTest(async (point: string) => {
+        if (point === "after-reservation" && !changed) {
+          await driver.registerManifest(withReauthoredFixtureDeclaration(after));
+          changed = true;
+        }
+      });
+      const label = `${name}, ${count} records`;
+      try {
+        const refused = await driver.ingest(device, request);
+        assert.equal(changed, true, label);
+        assert.equal(refused.status, 503, label);
+        assert.equal(errorCode(refused), "device_ingest_retryable");
+      } finally {
+        __setDeviceIngestPhaseFaultHookForTest(null);
+      }
+      const unchanged = async () => {
+        assert.equal(await driver.versions(id), count, label);
+        assert.equal((await driver.record(id, "key-0"))?.record_json.content, "first", label);
+      };
+      await unchanged();
+      assert.equal(Number((await driver.outcome(device, request.batch_id))?.durable_prefix_count), 0, label);
+
+      const replay = await driver.ingest(device, request);
+      if (name === "loses the stream") {
+        assert.equal(replay.status, 400, label);
+        assert.equal(errorCode(replay), "invalid_request");
+      } else {
+        assert.equal(replay.status, 201, JSON.stringify(replay.body));
+        assert.equal(bodyOf(replay).conflicting_record_count, count, label);
+      }
+      await unchanged();
+      await driver.registerManifest(withReauthoredFixtureDeclaration(before));
+      // biome-ignore-end lint/performance/noAwaitInLoops: each case changes the one stored declaration.
+    }
+  }
+}
+
 async function runOtherRecordsUsableAfterUpdateOracle(driver: Driver): Promise<void> {
   const records = [
     recordKeyedBy("early", { id: "early" }),
@@ -5039,6 +5104,7 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["an app hears of a long batch only what its grant shows", runGroupAppNoticeOracle],
   ["a model that is down ends a page of the sweep", runModelDownOracle],
   ["a late save cannot move the prefix of a restarted batch", runLateSaveAfterRestartOracle],
+  ["a declaration that changes after the reservation", runDeclarationChangeAfterReservationOracle],
   ["an update makes other records of a half saved batch usable", runOtherRecordsUsableAfterUpdateOracle],
 ];
 

@@ -473,6 +473,7 @@ import {
   getSyncState,
   ingestDeviceRecords,
   ingestRecord,
+  getConnectorDeclarationRevision,
   ingestRecords,
   listAllStreams,
   listStreamsAcrossBindings,
@@ -8028,6 +8029,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hashDeviceSecret,
     ingestDeviceRecords,
     insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
+    getConnectorDeclarationRevision,
     isDeviceSemanticAttemptSupported: () =>
       supportsDeviceSemanticAttemptDeadline() || canDeferUnavailableDeviceSemanticWork(),
     maintainBatchRecordIndexes,

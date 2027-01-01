@@ -12,7 +12,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setLocalCollectorProfilesDirectoryForTest, __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
-import { ingestRecord } from "../server/records.ts";
+import { getConnectorDeclarationRevision, ingestRecord } from "../server/records.ts";
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { compileDeviceAttemptContext } from "../server/routes/ref-device-exporters.ts";
 import { lineOutcomeOf } from "../operations/rs-records-ingest/index.ts";
@@ -76,6 +76,7 @@ type IngestAttemptContext = NonNullable<NonNullable<Parameters<typeof ingestReco
 
 async function attempt(record: ReturnType<typeof payload>) {
   const context = await compileDeviceAttemptContext({
+    getConnectorDeclarationRevision,
     getConnectorManifest,
     getSemanticCapabilityIdentity: () => "fixture-no-semantic-index",
     isDeviceSemanticAttemptSupported: () => false,
@@ -321,6 +322,7 @@ for (const installedVersion of ["0.9.0", "2.0.0"]) {
     pin(key, pinned);
     const record = (amount: number, emitted_at: string) => ({ stream: "messages", key: "m1", data: { id: "m1", amount }, emitted_at });
     const context = (value: ReturnType<typeof record>) => compileDeviceAttemptContext({
+      getConnectorDeclarationRevision,
       getConnectorManifest,
       getSemanticCapabilityIdentity: () => "fixture-no-semantic-index",
       isDeviceSemanticAttemptSupported: () => false,

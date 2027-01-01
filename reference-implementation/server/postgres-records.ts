@@ -832,6 +832,17 @@ function normalizeManifestRow(row: PgRow | null | undefined): ConnectorManifest 
   return row.manifest;
 }
 
+/** The mark of the stored declaration that `StreamDeclaration.revision` holds. */
+export async function readPostgresDeclarationRevision(
+  client: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> },
+  connectorId: string
+): Promise<string | null> {
+  const { rows } = await client.query("SELECT xmin::text AS revision FROM connectors WHERE connector_id = $1", [
+    connectorId,
+  ]);
+  return (rows[0] as { revision: string } | undefined)?.revision ?? null;
+}
+
 async function getCachedPostgresDeclaration(connectorId: string, stream: string): Promise<StreamDeclaration> {
   const key = manifestStreamCacheKey(connectorId, stream);
   const cached = manifestStreamCache.get(key);
@@ -1166,6 +1177,8 @@ interface DeviceAttemptStreamFacts {
 }
 
 interface DeviceAttemptContext {
+  /** See DeviceAttemptContext.declarationRevision in server/device-ingest-attempt-context.ts. */
+  declarationRevision?: string | null;
   streams?: Record<string, DeviceAttemptStreamFacts>;
 }
 
@@ -2396,8 +2409,10 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   // uses. Falls back to the legacy data.id check when no primary_key is known.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
   const resolvedConnectorId = connectorId ?? "";
-  // Everything below comes from this one reading of the declaration, and the save checks that it is still the stored one
-  // (`assertPostgresDeclarationUnchanged`). A device batch brings its own facts; only its missing fields are looked up.
+  // Everything below comes from one reading of the declaration, and the save checks that it is still the stored one
+  // (`assertPostgresDeclarationUnchanged`). A device batch brings its own facts and the revision they were read from;
+  // only its missing fields are looked up.
+  const frozenRevision = attemptStreamFacts ? options.attemptContext?.declarationRevision : undefined;
   const declaration =
     attemptStreamFacts && record.missing_fields === undefined
       ? null
@@ -2423,8 +2438,11 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
     : semanticTimeValue(data ?? null, manifestStream);
   return {
     appendOnly,
-    /** The stored declaration this was prepared under; null when only a device batch's own facts were used. */
-    declaration,
+    /** What this was prepared under. Empty when a caller gave facts of its own and no revision. */
+    declarations: [
+      ...(declaration ? [declaration] : []),
+      ...(frozenRevision === undefined ? [] : [{ revision: frozenRevision, stream: identityManifestStream }]),
+    ] satisfies StreamDeclaration[],
     declaredFields: record.missing_fields === undefined ? null : declaration?.stream?.schema?.properties,
     effectiveEmittedAt,
     identityError,
@@ -2787,7 +2805,8 @@ type PreparedIngest = Awaited<ReturnType<typeof preparePostgresIngest>> & { sent
 /**
  * The connector's declaration is not the one a save was prepared under, or no longer has the stream. Nothing was saved.
  * It is about no record: after one more attempt the sender gets a failure it can retry, and its next request is checked
- * against the new declaration from the start.
+ * against the new declaration from the start. For a device batch, whose facts are frozen, the second attempt fails as
+ * well: only the next request reads new facts.
  */
 export class DeclarationChangedError extends Error {
   readonly code = "connector_declaration_changed";
@@ -2822,17 +2841,14 @@ export async function withOneMoreAttempt<T>(prepareAndSave: () => Promise<T>, af
 async function assertPostgresDeclarationUnchanged(
   client: PgClient,
   connectorId: string,
-  prepared: readonly Pick<PreparedIngest, "declaration">[],
+  prepared: readonly Pick<PreparedIngest, "declarations">[],
   options: IngestOptions
 ): Promise<void> {
-  const declarations = prepared.flatMap(({ declaration }) => (declaration ? [declaration] : []));
+  const declarations = prepared.flatMap((entry) => entry.declarations);
   if (declarations.length === 0) {
     return;
   }
-  const { rows } = await client.query("SELECT xmin::text AS revision FROM connectors WHERE connector_id = $1", [
-    connectorId,
-  ]);
-  const current = (rows[0]?.revision as string | undefined) ?? null;
+  const current = await readPostgresDeclarationRevision(client, connectorId);
   if (declarations.some(({ revision, stream }) => revision !== current || (options.requireDeclaredStream && !stream))) {
     invalidatePostgresRecordManifestCache(connectorId);
     throw new DeclarationChangedError();

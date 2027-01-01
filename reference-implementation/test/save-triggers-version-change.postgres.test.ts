@@ -136,7 +136,11 @@ test("the save triggers go forward, back and forward again, with and without the
         try {
           await reader.query("BEGIN");
           await reader.query("SELECT count(*) FROM manifest_write_violations");
-          await assert.rejects(startThisServer(client), { code: "55P03" });
+          await assert.rejects(startThisServer(client), (error: Error) => {
+            assert.match(error.message, /source-revision primitive timed out after 3 attempts \(lock_timeout;/);
+            assert.equal((error.cause as { code?: string }).code, "55P03");
+            return true;
+          });
           assert.deepEqual(await triggersOnRecords(client), ROW_TRIGGERS);
           await writeAndCheck(client, "after an update that could not get its locks");
         } finally {
