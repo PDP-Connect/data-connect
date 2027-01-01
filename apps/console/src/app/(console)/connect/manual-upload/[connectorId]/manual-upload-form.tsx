@@ -49,6 +49,7 @@ interface UploadState {
   /** The optional check could not finish (the connection dropped, or the service was down for now): nothing judged the
    *  file, so the same file can be checked again. */
   checkInterrupted?: boolean;
+  importInterrupted?: boolean;
   message?: string;
   ok: boolean | null;
   preview?: ManualUploadPreview;
@@ -332,6 +333,8 @@ export function sendRawFile<T>(
       }
     };
     xhr.onerror = () => reject(new ManualUploadTransportError("Manual upload failed before the reference server responded."));
+    xhr.onabort = () => reject(new ManualUploadTransportError("Manual upload was interrupted."));
+    xhr.ontimeout = () => reject(new ManualUploadTransportError("Manual upload timed out."));
     xhr.onloadend = endUpload;
     xhr.send(file);
   }
@@ -605,6 +608,10 @@ export function ManualUploadForm({
         return;
       }
       const rejection = err instanceof ManualUploadRejected ? err : undefined;
+      if (submission.intent === "import" && rejection?.code === "manual_upload_interrupted") {
+        setState({ importInterrupted: true, ok: null });
+        return;
+      }
       setState(refusedFile(fileRejectionCopy(rejection?.code, name, rejection?.message || undefined), rejection?.code, submission.file.name));
     } finally {
       inFlight.current = false;
@@ -684,6 +691,9 @@ export function ManualUploadForm({
       ) : null}
       {state.checkInterrupted ? (
         <StartFailed detail={fileCopy.checkInterruptedNext} sentence={fileCopy.checkInterrupted} />
+      ) : null}
+      {state.importInterrupted ? (
+        <StartFailed detail={fileCopy.importInterruptedNext} sentence={fileCopy.importInterrupted} />
       ) : null}
       <Field
         help={
