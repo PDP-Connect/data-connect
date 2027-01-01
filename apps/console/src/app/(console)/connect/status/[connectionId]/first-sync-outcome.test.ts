@@ -12,7 +12,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, headingWords, getCopiedKinds, mayOfferRetry, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { getArrivedSoFar } from "../../../lib/run-progress.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });

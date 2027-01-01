@@ -240,6 +240,26 @@ test("while the file is read the page says that the folder comes next and where 
   dom.window.history.replaceState(null, "", "/");
 });
 
+test("while data is added the page counts what has arrived, and shows no count it cannot stand behind", async (t) => {
+  const reading = { id: "file", state: "ready", run_id: "reading", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
+  const batch = (records_accepted: number) => ({ event_type: "run.batch_ingested", stream_id: "notes", data: { records_accepted } });
+  let truncated = false;
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => String(url).startsWith("/_ref/runs/reading/timeline")
+    ? Response.json({ data: [batch(1200), batch(34)], truncated })
+    : Response.json({ upload: reading, current: null, earlier: [], stored_bytes: 1, status: "draft" }));
+  for (const cut of [false, true]) {
+    truncated = cut;
+    dom.window.history.replaceState(null, "", "/?connection_id=invented-source");
+    const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.match(container.textContent, /Adding your data…/);
+    assert.equal(container.textContent.includes("1,234 records added so far."), !cut);
+    assert.doesNotMatch(container.textContent, /minutes?|remaining|left/i);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
+});
+
 const accepted = {
   id: "primary", state: "opened", run_id: "accepted", files: [], primary_name: "backup.db", finished_at: 100, saved_at: 100,
   records_copied: 1,
@@ -812,7 +832,8 @@ test("reloading a saved upload with a run claim follows that run without startin
   t.after(close);
   assert.match(container.textContent, /Adding your data/);
   assert.equal(container.querySelector("button"), null);
-  assert.deepEqual(requests, ["GET"]);
+  // The saved files, and the run's count of what has arrived. Neither starts anything.
+  assert.deepEqual(requests, ["GET", "GET"]);
 });
 
 test("Import now remains available after a different sync held the source", async (t) => {

@@ -26,7 +26,7 @@ import {
   RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
-import { getRunProgress } from "../../../lib/run-progress.ts";
+import { getArrivedSoFar, getRunProgress } from "../../../lib/run-progress.ts";
 import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
@@ -49,7 +49,7 @@ import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-sta
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { DeleteUnfinishedSetup } from "./delete-unfinished-setup.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { appsThatRead } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
