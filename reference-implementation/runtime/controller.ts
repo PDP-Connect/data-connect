@@ -76,6 +76,8 @@ import {
 } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { attentionIdFor } from "./attention-writer.ts";
+import { importsShareOnePosition } from "./import-position.ts";
+import { sourceHasLiveRecords } from "../server/stores/manual-import-set-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import {
@@ -334,7 +336,10 @@ export interface RunNowOptions {
    * `deriveCollectionState`.
    */
   fullRefresh?: boolean;
-  /** Read a standalone export without reading or moving the source's checkpoint. */
+  /**
+   * Read a standalone export in full. It neither reads nor moves the source's checkpoint, unless imports are the only
+   * thing that moves it; see `importsShareOnePosition`.
+   */
   standaloneImport?: boolean;
   /** The owner selected files that the source reads as part of its normal sync. */
   sourceFileUploadId?: string;
@@ -2444,7 +2449,7 @@ async function buildSchedulerBackoffApi(
     facts.recentRuns.map(toBackoffRunRecord),
     intervalMs,
     lastRunTimeMs,
-    { lastSuccessAtMs: lastReadingSuccessMs(facts) }
+    { lastSuccessAtMs: lastReadingSuccessMs(facts), nowMs: Date.now() }
   );
   const dailySlot = facts.hold.start === "now" && facts.dailySlotRows
     ? planDailySlot({ rows: facts.dailySlotRows, blocked: decision.recommendedHealthState === "blocked",
@@ -5173,8 +5178,17 @@ export function createController(opts: ControllerOptions = {}): Controller {
       connector_id: admittedConnectorId,
       connector_instance_id: connectorInstanceId,
     })) as { state?: unknown } | null;
+    // A source with a schedule also moves the position by itself, as does one that signs in.
+    const importKeepsPosition =
+      options.standaloneImport === true &&
+      !scopedResources &&
+      importsShareOnePosition(manifest) &&
+      (await getScheduleRecord(connectorInstanceId)) === null;
+    // Without a record left, a position would name parents that are gone.
+    const startsOver =
+      options.resetState === true || (importKeepsPosition && !(await sourceHasLiveRecords(connectorInstanceId)));
     const { state, collectionMode } = deriveCollectionState(
-      options.resetState ? { state: collectionScopeOnly(stored?.state) } : stored,
+      startsOver ? { state: collectionScopeOnly(stored?.state) } : stored,
       options.fullRefresh === true || options.standaloneImport === true
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
@@ -5409,8 +5423,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
           // Use the owner's declared scope, but neither send nor replace the
           // connector checkpoint when reading a separately submitted export, or
           // only chosen records: the position says nothing about those, and
-          // moving it would make the next sync skip the others.
-          ...(options.standaloneImport || scopedResources ? { persistState: false } : {}),
+          // moving it would make the next sync skip the others. A source that
+          // only imports move the position of keeps it from one to the next.
+          ...((options.standaloneImport && !importKeepsPosition) || scopedResources ? { persistState: false } : {}),
           stopBeforeAskingPerson: step !== undefined,
           onInteraction: interactionHandler,
           onInteractionTerminal: createInteractionTimeoutTerminalHandler(opts.beforeInteractionTerminal, runId),
@@ -5425,7 +5440,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(runEndsAt ? { runEndsAt } : {}),
           runId,
           ...(runSource ? { runSource } : {}),
-          ...(options.sourceFileUploadId === undefined ? {} : { readsSubmittedFiles: true }),
+          ...(options.sourceFileUploadId === undefined && !importKeepsPosition ? {} : { readsSubmittedFiles: true }),
           staticSecretEnv,
           usesUploadedFiles,
           // Mode-A streaming registration env. Both fields must be present

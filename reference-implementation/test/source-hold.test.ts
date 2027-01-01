@@ -146,6 +146,21 @@ test("a rejected sign-in survives a failed or interrupted manual try until the o
   assert.equal(waits([run({ connectorError: { code: "http_403" }, status: "failed" })]), "start");
 });
 
+test("a sync that signed in and saved some of its streams ends the wait for a sign-in", () => {
+  const refusal = run({ connectorError: { code: "account_login_failed" }, status: "failed" });
+  const oneStreamFailed = (commitStatus: string | null) =>
+    run({ commitStatus, connectorError: { code: "stream_collection_failed" }, status: "failed" });
+  for (const before of [refusal, asked]) {
+    assert.equal(waits([oneStreamFailed("partially_committed"), before], LOGIN), "start");
+    assert.equal(waits([oneStreamFailed("committed"), before], LOGIN), "start");
+    assert.notEqual(waits([oneStreamFailed("not_committed"), before], LOGIN), "start", "nothing was saved");
+    assert.notEqual(waits([oneStreamFailed(null), before], LOGIN), "start", "a run stored before this was kept");
+    assert.notEqual(waits([{ ...failed, commitStatus: "committed" }, before], LOGIN), "start", "another failure");
+  }
+  const askedAgain = { ...oneStreamFailed("partially_committed"), askedPerson: true, askedUnanswered: true };
+  assert.equal(waits([askedAgain, good], LOGIN), "asked", "its own open question still counts");
+});
+
 test("a sign-in repair holds from a typed gap, never from text", () => {
   const repair = (action: string, over: Partial<SourceRun> = {}) =>
     run({ knownGaps: [{ recovery_hint: { action } }], status: "failed", ...over });

@@ -8,7 +8,8 @@ import { isFailedRunStatus, isFinishedWellRunStatus } from "@pdpp/display/run-st
 // schedule. A connector claim can only veto; no claim grants an automatic try.
 export const DAILY_SLOT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const DAILY_SLOT_LIMIT = 7;
-const CLOCK_SKEW_MS = 5 * 60_000;
+/** A stored time further ahead than this comes from a clock that has been set back since. */
+export const CLOCK_SKEW_MS = 5 * 60_000;
 
 // An explicit refusal can only stop the slower schedule. These stable refusal
 // kinds are not interpreted as a request for any particular recovery action.

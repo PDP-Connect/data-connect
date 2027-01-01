@@ -849,6 +849,7 @@ import {
   manualImportSetDirectory,
   prepareManualImportRun,
   undoManualImportRun,
+  releaseUnattachedImportSets,
 } from "./stores/manual-import-set-store.ts";
 import { createOwnerDeviceAuthStore } from "./stores/owner-device-auth-store.ts";
 import {
@@ -10396,6 +10397,8 @@ async function startServerOwned(
     );
   }
 
+  await releaseUnattachedImportSets(systemScope("release import files that an earlier start claimed and did not add"));
+
   const dbPath = opts.dbPath || DB_PATH;
   const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(dbPath);
   const sweepConnectionUploads = () => connectionUploads(importBaseDir).sweep(
@@ -12576,7 +12579,7 @@ export function createReferenceSchedulerManager({
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
-    scheduler = createProductionScheduler({
+    const built = createProductionScheduler({
       ...(beginRunObservation && { beginRunObservation }),
       dailySlotScope: SCHEDULER_SCOPE,
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
@@ -12823,6 +12826,8 @@ export function createReferenceSchedulerManager({
           },
           "scheduled connector run completed"
         );
+        // A schedule change during the run put another scheduler in place of this one.
+        if (scheduler !== built) scheduler?.noteRunEnded(record);
       },
       registerRunCancellation,
       resolveStaticSecretRunEnv:
@@ -12860,7 +12865,8 @@ export function createReferenceSchedulerManager({
         );
       },
     });
-    scheduler.start();
+    scheduler = built;
+    built.start();
     logger?.info?.({ schedules: connectors.length }, "reference scheduler started");
   }
 

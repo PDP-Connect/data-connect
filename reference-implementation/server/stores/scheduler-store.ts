@@ -641,6 +641,7 @@ export function historyImportRunsSqliteQuery(scope: StorageScope, connectorInsta
                  json_extract(facts_json, '$.history_continuation') AS history_continuation,
                  json_extract(facts_json, '$.asked_person') AS asked_person,
                  json_extract(facts_json, '$.asked_unanswered') AS asked_unanswered,
+                 json_extract(facts_json, '$.checkpoint_commit_status') AS checkpoint_commit_status,
                  json_extract(facts_json, '$.ended_by') AS ended_by,
                  json_extract(facts_json, '$.recovery_only') AS recovery_only,
                  json_extract(facts_json, '$.recovery_streams') AS recovery_streams,
@@ -676,6 +677,7 @@ function byEnd(left: SchedulerRunHistoryRow, right: SchedulerRunHistoryRow): num
 interface HistoryImportRow extends Record<string, unknown> {
   readonly asked_person: unknown;
   readonly asked_unanswered: unknown;
+  readonly checkpoint_commit_status: string | null;
   readonly saved_since_run?: unknown;
   readonly completed_at: string | null;
   readonly connector_error_json: unknown;
@@ -702,6 +704,7 @@ function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
   return {
     askedPerson: yes(row.asked_person),
     askedUnanswered: yes(row.asked_unanswered),
+    commitStatus: row.checkpoint_commit_status,
     ...(row.saved_since_run === null || row.saved_since_run === undefined ? {} : { savedSinceRun: yes(row.saved_since_run) }),
     completedAt: row.completed_at,
     connectorError: asObjectOrNull(parseJsonValue(row.connector_error_json, null)),
@@ -1890,6 +1893,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                     facts_json -> 'history_continuation' AS history_continuation,
                     facts_json -> 'asked_person' AS asked_person,
                     facts_json -> 'asked_unanswered' AS asked_unanswered,
+                    facts_json ->> 'checkpoint_commit_status' AS checkpoint_commit_status,
                     facts_json ->> 'ended_by' AS ended_by,
                     facts_json -> 'recovery_only' AS recovery_only,
                     facts_json -> 'recovery_streams' AS recovery_streams,

@@ -172,6 +172,8 @@ const FACTS_JSON_KEYS = [
   "ordinary_schedule_read",
   // The run's newest request to a person got no answer (lib/source-hold.ts).
   "asked_unanswered",
+  // Whether the run saved its place: a failed run that saved some streams did reach the source (lib/source-hold.ts).
+  "checkpoint_commit_status",
   "recovery_only",
   // The kinds of left-over detail such a run touched (runtime/recovery-due.ts).
   "recovery_streams",
