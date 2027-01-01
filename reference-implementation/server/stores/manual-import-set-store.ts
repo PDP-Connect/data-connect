@@ -62,7 +62,8 @@ async function change(sql: string, args: (string | null)[]): Promise<boolean> {
 }
 
 /** Whether a source holds any record that was not deleted. */
-export async function sourceHasLiveRecords(connectorInstanceId: string): Promise<boolean> {
+export async function sourceHasLiveRecords(scope: SystemScope, connectorInstanceId: string): Promise<boolean> {
+  requireSystemScope(scope);
   const sql = "SELECT 1 AS live FROM records WHERE connector_instance_id = ? AND NOT deleted LIMIT 1";
   return (await rows(sql, [connectorInstanceId])).length > 0;
 }

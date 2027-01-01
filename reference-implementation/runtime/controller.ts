@@ -77,7 +77,6 @@ import {
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { attentionIdFor } from "./attention-writer.ts";
 import { importsShareOnePosition } from "./import-position.ts";
-import { sourceHasLiveRecords } from "../server/stores/manual-import-set-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import {
@@ -829,6 +828,8 @@ export interface ControllerOptions {
   schedulerStore?: SchedulerStore;
   /** Install-wide daily read history capability supplied by server composition. */
   dailySlotScope?: SystemScope;
+  /** Whether a source this service starts holds any record. Without it, no import reads or moves the position. */
+  sourceHasLiveRecords?: (connectorInstanceId: string) => Promise<boolean>;
   /**
    * Optional Mode-A streaming-target nonce hooks. When present, the
    * controller mints a per-run nonce at `runNow` time, registers its
@@ -5179,7 +5180,9 @@ export function createController(opts: ControllerOptions = {}): Controller {
       connector_instance_id: connectorInstanceId,
     })) as { state?: unknown } | null;
     // A source with a schedule also moves the position by itself, as does one that signs in.
+    const { sourceHasLiveRecords } = opts;
     const importKeepsPosition =
+      sourceHasLiveRecords !== undefined &&
       options.standaloneImport === true &&
       !scopedResources &&
       importsShareOnePosition(manifest) &&

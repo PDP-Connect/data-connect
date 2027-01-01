@@ -91,7 +91,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
     await add("cin_kept", "a", true);
     await add("cin_kept", "b", false);
     assert.deepEqual(
-      await Promise.all(["cin_none", "cin_deleted", "cin_kept"].map(sourceHasLiveRecords)),
+      await Promise.all(["cin_none", "cin_deleted", "cin_kept"].map((id) => sourceHasLiveRecords(systemScope("test"), id))),
       [false, false, true]
     );
   });
