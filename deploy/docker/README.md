@@ -660,6 +660,10 @@ has what they sent after the backup. Tell it that it was restored, so that they 
 again. Do this each time you restore a backup, **before the server starts**. If the server
 starts first, a computer can sync at once and leave those records out.
 
+On Fly.io and Railway, follow the steps in their guides instead
+([Fly.io](../flyio/README.md#rollback-and-teardown),
+[Railway](../railway/README.md#rollback-and-cleanup)).
+
 Use the version that you will start, here `0.10.0`. A newer version would upgrade the
 restored database. Versions before 0.10.0 do not have this command and do not need it.
 

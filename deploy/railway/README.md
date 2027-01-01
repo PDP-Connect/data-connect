@@ -263,10 +263,30 @@ ready for user-facing placement after the 2026-06-06 live gate:
   redeploy. Check in the same tab that a schedule is on: depending on your plan and
   on the service, Railway starts with none
   ([Railway's page](https://docs.railway.com/volumes/backups)).
-- To go back, restore those backups first, and then redeploy the version they belong
-  to from the Deployments tab. An older version cannot safely use data that a newer
-  one has opened ([why](../docker/README.md#storage-and-upgrades)). After that, follow
-  [After you restore a backup](../docker/README.md#after-you-restore-a-backup).
+- To go back, do these steps in this order. An older version cannot safely use data that
+  a newer one has opened ([why](../docker/README.md#storage-and-upgrades)), and the server
+  must not run on the restored data before the command in step 3 has run.
+  1. Stop the server: in the **Deployments** tab of `core`, remove the active deployment.
+  2. Restore the backup of Postgres, click **Deploy**, and wait until Postgres runs again.
+     Change nothing else before that: Railway deploys all waiting changes together.
+  3. In the settings of `core`, set the image to the version the backups belong to,
+     `ghcr.io/pdp-connect/data-connect/core:<prior-version>`, and set this **Pre-deploy
+     Command**. Railway runs it before the server starts, and does not start the server if
+     it fails:
+
+     ```sh
+     node --import tsx reference-implementation/scripts/mark-storage-restored.ts
+     ```
+
+     It tells the restored database that it was restored
+     ([why](../docker/README.md#after-you-restore-a-backup)). Versions before 0.10.0 do not
+     have this command: leave it out. It cannot reach a SQLite database on the volume.
+  4. Restore the backup of the volume of `core`, and click **Deploy**. Do not use Rollback or
+     Redeploy on an old deployment: both start the server with the settings of that time,
+     without the command.
+  5. The deploy log must show `storage epoch advanced for N connection(s)`, where `N` counts
+     your accounts and computers. Then remove the Pre-deploy Command, so that it does not run
+     again at the next deploy.
 - Tear down by deleting the `core` service and Postgres plugin. Removing
   Postgres removes stored data.
 
