@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, type FSWatcher } from "node:fs";
 import fsPromises from "node:fs/promises";
@@ -26,8 +27,12 @@ import {
 } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
-import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import {
+  claimManualImportSet,
+  MANUAL_IMPORT_SET_TTL_MS,
+  manualImportSetHash,
+} from "../server/stores/manual-import-set-store.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 
 const OWNER_PASSWORD = "manual-upload-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -62,7 +67,7 @@ async function closeServer(server: StartedServer): Promise<void> {
 
 async function withServer(
   fn: (ctx: { asUrl: string; tmp: string; server: StartedServer }) => Promise<void>,
-  options: Pick<NonNullable<Parameters<typeof startServer>[0]>, "connectorPathResolver" | "storageBackend" | "databaseUrl"> = {}
+  options: Pick<NonNullable<Parameters<typeof startServer>[0]>, "connectorPathResolver" | "storageBackend" | "databaseUrl" | "dbPath"> = {}
 ): Promise<void> {
   const validationTasks: Promise<void>[] = [];
   const tmp = mkdtempSync(join(tmpdir(), "pdpp-manual-upload-"));
@@ -1680,6 +1685,46 @@ for (const [what, change, schedule] of [
     }, change);
   });
 }
+
+test("a file whose upload DataConnect's end cut short can be uploaded again after the next start", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-cut-upload-"));
+  const dbPath = join(dir, "pdpp.sqlite");
+  const fileName = "WhatsApp Chat - Walks later.txt";
+  const content = GROUP_LATER.join("\n");
+  let connectionId = "";
+  let setId: string | null = null;
+  try {
+    await withServer(async ({ asUrl }) => {
+      const registered = await fetchJson(`${asUrl}/connectors`, {
+        body: JSON.stringify(loadManifest("whatsapp")),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201, registered.text);
+      const first = await createDraft(asUrl, await login(asUrl), "whatsapp", "WhatsApp Chat - Walks.txt", GROUP.join("\n"));
+      connectionId = requireConnectionId(asBody(first.body).connection_id);
+      // What is left when DataConnect ends after it claimed the file and before it added it to the source.
+      setId = await claimManualImportSet(personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session"), {
+        connectorId: "whatsapp",
+        hash: manualImportSetHash([[fileName, createHash("sha256").update(content).digest("hex")]]),
+        targetConnectionId: connectionId,
+      });
+      assert.ok(setId);
+    }, { dbPath });
+    await withServer(async ({ asUrl }) => {
+      const again = await createDraft(asUrl, await login(asUrl), "whatsapp", fileName, content, { connectionId });
+      assert.equal(again.status, 201, again.text);
+      const { batch_id } = asBody(again.body);
+      assert.notEqual(batch_id, setId);
+      assert.deepEqual(
+        getDb().prepare("SELECT set_id FROM manual_import_sets WHERE released = 0 AND connection_id = ? ORDER BY rowid DESC LIMIT 1").all(connectionId),
+        [{ set_id: batch_id }]
+      );
+    }, { dbPath });
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
 
 test("only a source that nothing but imports can move keeps one position for its imports", () => {
   const manifest = {

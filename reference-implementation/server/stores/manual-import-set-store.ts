@@ -117,6 +117,15 @@ export async function releaseAllRetryableImportSets(scope: SystemScope, now = ne
   );
 }
 
+/**
+ * Releases the sets that were claimed and not yet added to a source, for a server that starts: the one that claimed them
+ * is gone. Otherwise the same files stay refused until the claim expires. The retention sweep removes what they left.
+ */
+export async function releaseUnattachedImportSets(scope: SystemScope): Promise<void> {
+  requireSystemScope(scope);
+  await change("UPDATE manual_import_sets SET released = 1 WHERE released = 0 AND connection_id IS NULL", []);
+}
+
 export async function markManualImportSetCleaned(scope: PersonScope, id: string): Promise<void> {
   const { personId } = requirePersonScope(scope);
   await change("UPDATE manual_import_sets SET cleaned = 1 WHERE set_id = ? AND owner_subject_id = ? AND released = 1", [

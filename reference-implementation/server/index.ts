@@ -849,6 +849,7 @@ import {
   manualImportSetDirectory,
   prepareManualImportRun,
   undoManualImportRun,
+  releaseUnattachedImportSets,
 } from "./stores/manual-import-set-store.ts";
 import { createOwnerDeviceAuthStore } from "./stores/owner-device-auth-store.ts";
 import {
@@ -10395,6 +10396,8 @@ async function startServerOwned(
       "boot-time manual-upload reconciliation: terminalised artifacts abandoned by a prior process incarnation"
     );
   }
+
+  await releaseUnattachedImportSets(systemScope("release import files that an earlier start claimed and did not add"));
 
   const dbPath = opts.dbPath || DB_PATH;
   const importBaseDir = opts.importBaseDir ?? manualUploadBaseDirectory(dbPath);
