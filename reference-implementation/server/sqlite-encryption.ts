@@ -15,6 +15,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  writeSync,
 } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { registerSqliteFunctions, type SqliteFunctionHost } from "./sqlite-functions.ts"
@@ -207,6 +208,47 @@ function whenFree(change: () => void): void {
   change()
 }
 
+const COPY_CHUNK_BYTES = 1024 * 1024
+
+/**
+ * Copies a vault file to its place without a rename. Its header stays zeros until the rest is on the disk and equal to
+ * the source, so that no start takes a file that a stop left unfinished for the vault: see `isUnfinishedCopy`.
+ */
+function copyHeaderLast(sourcePath: string, path: string): void {
+  const size = statSync(sourcePath).size
+  const withoutHeader = (from: string, position: number): Buffer => {
+    const bytes = readBytes(from, position, COPY_CHUNK_BYTES)
+    return position === 0 ? bytes.fill(0, 0, SQLITE_HEADER.length) : bytes
+  }
+  const descriptor = openSync(path, "w")
+  try {
+    for (let position = 0; position < size; position += COPY_CHUNK_BYTES) {
+      writeWhole(descriptor, withoutHeader(sourcePath, position), position)
+    }
+    fsyncSync(descriptor)
+    for (let position = 0; position < size; position += COPY_CHUNK_BYTES) {
+      if (!withoutHeader(path, position).equals(withoutHeader(sourcePath, position))) {
+        throw new Error("SQLite backup verification failed for " + basename(sourcePath))
+      }
+    }
+    writeWhole(descriptor, readBytes(sourcePath, 0, SQLITE_HEADER.length), 0)
+    fsyncSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+function writeWhole(descriptor: number, bytes: Buffer, position: number): void {
+  for (let written = 0; written < bytes.length; ) {
+    written += writeSync(descriptor, bytes, written, bytes.length - written, position + written)
+  }
+}
+
+/** Whether the file at `path` is one that `copyHeaderLast` did not finish. Neither kind of vault begins with zeros. */
+function isUnfinishedCopy(path: string): boolean {
+  return holdsContent(path) && readBytes(path, 0, SQLITE_HEADER.length).every(byte => byte === 0)
+}
+
 /** Copies the files of the vault at `path` into a new folder with `prefix`. */
 function copyVault(path: string, prefix: string): DatabaseBackup {
   const directory = mkdtempSync(join(dirname(path), prefix))
@@ -320,7 +362,8 @@ function keepLeftoverBackupFolders(path: string): void {
 
 /**
  * Puts the files of `backup` back and deletes its folder. The vault file itself goes first and
- * comes back last, whole: until then the vault is missing, and a start says so and names the folder.
+ * comes back last, whole: until then the vault is missing or has no header, and a start says so and
+ * names the folder.
  */
 function restoreDatabaseBackup(backup: DatabaseBackup): void {
   backup.directory = keepBackupFolder(backup.directory)
@@ -335,7 +378,15 @@ function restoreDatabaseBackup(backup: DatabaseBackup): void {
   const whole = join(backup.directory, basename(backup.path) + WHOLE_SUFFIX)
   copyAndVerify(join(backup.directory, basename(backup.path)), whole)
   syncFolder(dirname(backup.path))
-  whenFree(() => renameSync(whole, backup.path))
+  try {
+    whenFree(() => renameSync(whole, backup.path))
+  } catch (error) {
+    if (!isBusyFileError(error)) {
+      throw error
+    }
+    deleteIfPossible(whole)
+    copyHeaderLast(join(backup.directory, basename(backup.path)), backup.path)
+  }
   syncFolder(dirname(backup.path))
   removeFolder(backup.directory)
 }
@@ -610,8 +661,12 @@ function lockChange(
   } catch (error) {
     lock?.close()
     if (String((error as { code?: unknown } | null)?.code).startsWith("SQLITE_BUSY")) {
+      // SQLite gives one code for both reasons.
       throw new Error(
-        "Another start is changing the SQLite vault at " + path + ". Wait until it has finished, then start again.",
+        "The SQLite vault at " +
+          path +
+          " cannot be locked: either another start is changing it, and the app can start once that has finished, " +
+          "or its disk does not support file locks.",
         { cause: error }
       )
     }
@@ -653,6 +708,7 @@ function openUnderLock(
     path !== ":memory:" &&
     existsSync(path) &&
     !hasPlaintextSqliteHeader(path) &&
+    !isUnfinishedCopy(path) &&
     !resolveDatabaseEncryptionKey(options.encryptionKey)
   ) {
     throw new Error(
@@ -665,7 +721,7 @@ function openUnderLock(
   }
 
   const isFile = path !== ":memory:"
-  const vaultHasContent = isFile && holdsContent(path)
+  const vaultHasContent = isFile && holdsContent(path) && !isUnfinishedCopy(path)
   if (isFile && !vaultHasContent) {
     keepLeftoverBackupFolders(path)
     const copies = whereCopiesAre(path)
@@ -674,7 +730,7 @@ function openUnderLock(
       throw new Error(
         "The SQLite vault at " +
           path +
-          " is missing." +
+          " is missing or not complete." +
           copies +
           " Copy the files from there to " +
           dirname(path) +

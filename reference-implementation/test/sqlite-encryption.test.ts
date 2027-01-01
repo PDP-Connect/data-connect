@@ -217,7 +217,7 @@ function createOpenedWalFixture(path: string): void {
   rmSync(live)
 }
 
-const FILE_OPERATIONS = ["copyFileSync", "mkdtempSync", "openSync", "renameSync", "rmSync"] as const
+const FILE_OPERATIONS = ["copyFileSync", "mkdtempSync", "openSync", "renameSync", "rmSync", "writeSync"] as const
 
 /** Opens the vault as a start of the server does, and closes it. */
 function startOnce(path: string, options: SqliteEncryptionOptions = {}): void {
@@ -278,6 +278,14 @@ function statesAStopCanLeave(directory: string, start: () => void): string[] {
           const content = readFileSync(target)
           writeFileSync(copyTarget, content.subarray(0, content.length / 2))
           record()
+        } else if (name === "writeSync") {
+          const [descriptor, bytes, from, length, position] = args as unknown as [number, Buffer, number, number, number]
+          // A stop cannot cut the 16 bytes of a header: they are one write within one block of the disk.
+          if (length > SQLITE_HEADER.length) {
+            const write = original.writeSync as typeof fs.writeSync
+            write(descriptor, bytes, from, Math.floor(length / 2), position)
+            record()
+          }
         } else if (name === "rmSync" && existsSync(target) && fs.statSync(target).isDirectory()) {
           for (const file of readdirSync(target)) {
             fs.unlinkSync(join(target, file))
@@ -972,7 +980,7 @@ for (const step of ["backup-created", "journal-mode-delete", "rekey", "known-tab
       saveOne()
       saved += 1
     } catch (error) {
-      assert.match(String(error), /Another start is changing the SQLite vault/)
+      assert.match(String(error), /another start is changing it/)
     }
     await first.goOn()
     saveOne()
@@ -990,7 +998,7 @@ for (const step of ["backup-created", "journal-mode-delete", "rekey", "known-tab
     t.after(() => rmSync(directory, REMOVE))
     createPlaintextWalFixture(path)
     const first = await pausedStart(t, path, step)
-    assert.throws(() => startOnce(path), /Another start is changing the SQLite vault/)
+    assert.throws(() => startOnce(path), /another start is changing it/)
     await first.kill()
     for (const start of [1, 2]) {
       startOnce(path)
@@ -1000,3 +1008,94 @@ for (const step of ["backup-created", "journal-mode-delete", "rekey", "known-tab
     assert.deepEqual(readdirSync(directory).filter(name => name.includes("lock")), ["pdpp.sqlite.change-lock"])
   })
 }
+
+test("a failed vault change is undone when the vault file cannot be renamed for long, also after a stop at any point", t => {
+  const root = mkdtempSync(join(tmpdir(), "pdpp-sqlite-copied-back-"))
+  t.after(() => rmSync(root, REMOVE))
+  const directory = join(root, "vault")
+  mkdirSync(directory)
+  const path = join(directory, "pdpp.sqlite")
+  createPlaintextWalFixture(path)
+  const fixture = new Database(path)
+  // Larger than one part of the copy.
+  fixture.exec("CREATE TABLE large (content BLOB); INSERT INTO large VALUES (randomblob(1500000))")
+  fixture.close()
+  const original = readFileSync(path)
+  const fail = (step: string) => {
+    if (step === "rekey") throw new Error("injected migration failure")
+  }
+  const scan = refuse(t, "renameSync", (_from, to) => to === path)
+  let message = ""
+  const stopped = statesAStopCanLeave(directory, () => {
+    try {
+      startOnce(path, { onEncryptionMigrationStep: fail })
+    } catch (error) {
+      message = String(error)
+    }
+  })
+  assert.ok(scan.refused > 1)
+  scan.free()
+  assert.match(message, /the plaintext database was restored/)
+  assert.ok(readFileSync(path).equals(original))
+  startOnce(path)
+  assert.ok(holdsTheRecord(path))
+
+  const seen = { unfinished: 0, whole: 0 }
+  for (const state of stopped) {
+    const vault = join(state, "pdpp.sqlite")
+    const about = `${readdirSync(state, { recursive: true }).join(", ")}: ${existsSync(vault) ? fs.statSync(vault).size : "no"} bytes`
+    const unfinished = existsSync(vault) && !holdsTheRecord(vault)
+    const left = existsSync(vault) ? readFileSync(vault) : null
+    for (const encryptionKey of [DATABASE_KEY, "", DATABASE_KEY]) {
+      let refusal = ""
+      try {
+        startOnce(vault, { encryptionKey })
+      } catch (error) {
+        refusal = String(error)
+      }
+      if (refusal === "") {
+        assert.ok(holdsTheRecord(vault), `opened without the record: ${about}`)
+        seen.whole += 1
+        break
+      }
+      const named = copyFolders(state).filter(folder => refusal.includes(folder))
+      assert.ok(named.some(folder => holdsTheRecord(join(folder, "pdpp.sqlite"))), `${refusal}: ${about}`)
+      assert.ok(left === null ? !existsSync(vault) : readFileSync(vault).equals(left), `changed: ${about}`)
+      if (unfinished) seen.unfinished += 1
+    }
+    if (!existsSync(vault) || unfinished) {
+      // What the message asks for.
+      const [folder = ""] = copyFolders(state)
+      for (const name of readdirSync(folder)) fs.copyFileSync(join(folder, name), join(state, name))
+      startOnce(vault)
+      assert.ok(holdsTheRecord(vault), `after the copy was put back by hand: ${about}`)
+    }
+  }
+  assert.ok(seen.unfinished >= 9 && seen.whole > 0, JSON.stringify(seen))
+})
+
+test("a vault whose lock is refused gets a message that is also true on a disk that cannot lock files", t => {
+  const { directory, path } = temporaryDatabase("pdpp-sqlite-no-locks-")
+  t.after(() => rmSync(directory, REMOVE))
+  createPlaintextWalFixture(path)
+  const before = readFileSync(path)
+  // SQLite gives this code when another process has the lock, and also when the system has no locks for the disk.
+  class WithoutLocks {
+    close() {}
+    exec() {
+      throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" })
+    }
+  }
+  assert.throws(
+    () =>
+      openSqliteDatabase(WithoutLocks as unknown as SqliteEncryptionDatabaseConstructor, path, 0, {
+        encryptionKey: DATABASE_KEY,
+      }),
+    (error: Error) =>
+      error.message.includes(path) &&
+      /either another start is changing it/.test(error.message) &&
+      /or its disk does not support file locks/.test(error.message)
+  )
+  assert.ok(readFileSync(path).equals(before))
+  assert.deepEqual(copyFolders(directory), [])
+})
