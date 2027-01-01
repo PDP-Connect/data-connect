@@ -843,7 +843,7 @@ function classifyCandidate(input: DiscoveryInput): RepairCandidateReason | null 
   // 3.3-6.1s / ~578k buffers against production's `records` table,
   // 2026-08-18). That scan is now REDUNDANT, not merely slow: every write to
   // `records`, on every path including a direct bypass writer, already fires
-  // the unconditional row-level trigger `pdpp_source_revision_records`
+  // the unconditional triggers `pdpp_source_revision_records_*`
   // (`ensurePostgresConnectorSummarySourceRevisionPrimitive` in
   // postgres-storage.ts; SQLite has the equivalent in db.ts), which advances
   // `connector_instances.source_revision` on INSERT, UPDATE, and DELETE
@@ -1314,8 +1314,8 @@ async function readPostgresDiscoveryContext(
   // silently never ran.
   //
   // The root fix is that this query was never necessary: `source_revision`
-  // (`connector_instances.source_revision`, advanced by the row-level
-  // trigger `pdpp_source_revision_records` on every INSERT/UPDATE/DELETE to
+  // (`connector_instances.source_revision`, advanced by the
+  // triggers `pdpp_source_revision_records_*` on every INSERT/UPDATE/DELETE to
   // `records`, regardless of whether the writer also allocated a
   // `version_counter` entry) already detects the exact same "direct writer
   // bypassed the normal ingest path" scenario, incrementally, from a

@@ -81,6 +81,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
   "test/records-list-order-index.test.ts",
   "test/record-event-day-index.test.ts",
+  // Saves batches of records on a seeded source; the schema is only a fixture.
+  "test/grouped-record-save.test.ts",
+  "test/record-save-cost.postgres.test.ts",
   // Sends changed copies of seeded records; Postgres is a fixture, not the schema-bootstrap subject.
   "test/append-only-records.test.ts",
   "test/ref-app-history.test.ts",
@@ -411,6 +414,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/access-lock-order.test.ts",
   // Builds a records index against the fence's lock and needs the deadlock on a database no earlier run has touched.
   "test/people-fence-index-build.test.ts",
+  // Puts an older version's triggers back and installs this version's again: the bootstrap is the subject.
+  "test/save-triggers-version-change.postgres.test.ts",
   // Starts a server on a table of an older version: the change that the bootstrap makes to it is the subject.
   "test/word-search.postgres.test.ts",
   // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.

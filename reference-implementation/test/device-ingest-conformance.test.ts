@@ -4086,10 +4086,10 @@ async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
 }
 
 /**
- * PostgreSQL ends a group because of a deadlock: the group is undone and its records are saved one by one, each once.
+ * PostgreSQL ends a group because of a deadlock: the group is undone and saved once more, each record once.
  * The other side is a transaction that takes a size row and then the connection's row, which no writer of the server
  * does (`connection-row-lock-order.test.ts`). It does not look for a deadlock during the test's wait. After rollback,
- * the first single save can lock the connection's row before the waiting transaction wakes, and hit the same cycle.
+ * the second attempt can lock the connection's row before the waiting transaction wakes, and hit the same cycle.
  */
 async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "group-deadlock");
@@ -4130,7 +4130,7 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
         assert.ok(attemptErrors.some((line) =>
           line.startsWith("[device-ingest] batch attempt failed ") &&
           line.includes(`batch_id=${request.batch_id} `) && line.includes(" code=40P01:")
-        ), `the single save must also have met the deadlock: ${attemptErrors.join(" | ")}`);
+        ), `the second attempt must also have met the deadlock: ${attemptErrors.join(" | ")}`);
         // The other transaction has finished. Replay the same batch once, as the collector would.
         return driver.ingest(device, request);
       }),
@@ -4143,7 +4143,7 @@ async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
     console.error = error;
   }
   assert.ok(
-    warnings.some((line) => line.includes("not saved together") && line.includes("40P01")),
+    warnings.some((line) => line.includes("saved again") && line.includes("40P01")),
     `the group must have met the deadlock: ${warnings.join("; ")}`
   );
   await within(waitForDeferredIndexWorkToDrain(30_000), "index work", 30_000);

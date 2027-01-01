@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
-import { postgresQuery } from "../postgres-storage.ts";
+import type { SystemScope } from "../person-scope.ts";
+import { type PostgresTransactionClient, postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_LIST_LIMIT = 25;
 // Keep comfortably below SQLite's historical 999 bind floor. The public page
@@ -90,24 +91,6 @@ export interface AcquisitionBatchInsert {
   warnings?: unknown;
 }
 
-/** Provenance write input. */
-export interface RecordProvenanceInput {
-  acquisitionMethod?: string;
-  batchId: string;
-  connectorInstanceId: string;
-  createdAt?: string;
-  recordKey: string;
-  stream: string;
-}
-
-/** Provenance write result. */
-export interface RecordProvenanceResult {
-  batchId: string;
-  connectorInstanceId: string;
-  recordKey: string;
-  stream: string;
-}
-
 interface MarkCommittedOptions {
   acceptedCount?: number;
   failedCount?: number;
@@ -152,7 +135,6 @@ export interface SqliteAcquisitionBatchStore {
   listByConnection: (connectorInstanceId: string, opts?: ListOptions) => (AcquisitionBatch | null)[];
   listByConnectionIds: (connectorInstanceIds: readonly string[], opts?: ListOptions) => Map<string, AcquisitionBatch[]>;
   markCommittedForConnection: (connectorInstanceId: string, opts?: MarkCommittedOptions) => AcquisitionBatch | null;
-  recordRecordProvenance: (input: RecordProvenanceInput) => RecordProvenanceResult;
 }
 
 export interface PostgresAcquisitionBatchStore {
@@ -172,7 +154,66 @@ export interface PostgresAcquisitionBatchStore {
     connectorInstanceId: string,
     opts?: MarkCommittedOptions
   ) => Promise<AcquisitionBatch | null>;
-  recordRecordProvenance: (input: RecordProvenanceInput) => Promise<RecordProvenanceResult>;
+}
+
+/** The artifact that the records of one request came from. */
+export interface RecordProvenance {
+  readonly acquisitionMethod: string;
+  readonly batchId: string;
+}
+
+/** A record with a compound key has no provenance row. */
+function provenanceKey(record: { readonly key?: unknown }): string[] {
+  return typeof record.key === "string" && record.key.length > 0 ? [record.key] : [];
+}
+
+/** Say where records came from, in the transaction that saves them. Saying it again changes nothing. */
+export async function recordProvenancePostgres(
+  _scope: SystemScope,
+  client: PostgresTransactionClient,
+  connectorInstanceId: string,
+  { acquisitionMethod, batchId }: RecordProvenance,
+  records: readonly { readonly key?: unknown; readonly stream: string }[]
+): Promise<void> {
+  const keyed = records.flatMap((record) => provenanceKey(record).map((key) => ({ key, stream: record.stream })));
+  if (keyed.length === 0) {
+    return;
+  }
+  await client.query(
+    `INSERT INTO record_acquisition_provenance(
+       connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
+     )
+     SELECT $1, sent.stream, sent.record_key, $2, $3, $4
+       FROM unnest($5::text[], $6::text[]) AS sent(stream, record_key)
+     ON CONFLICT (connector_instance_id, stream, record_key, batch_id) DO NOTHING`,
+    [
+      connectorInstanceId,
+      batchId,
+      acquisitionMethod,
+      new Date().toISOString(),
+      keyed.map((record) => record.stream),
+      keyed.map((record) => record.key),
+    ]
+  );
+}
+
+/** `recordProvenancePostgres` for one record, inside the caller's SQLite write transaction. */
+export function recordProvenanceSqlite(
+  _scope: SystemScope,
+  connectorInstanceId: string,
+  { acquisitionMethod, batchId }: RecordProvenance,
+  record: { readonly key?: unknown; readonly stream: string }
+): void {
+  for (const recordKey of provenanceKey(record)) {
+    // REVIEWED-DYNAMIC: store-owned provenance mutation.
+    execDynamicSqlAcknowledged(
+      `INSERT OR IGNORE INTO record_acquisition_provenance(
+         connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
+       )
+       VALUES(?, ?, ?, ?, ?, ?)`,
+      [connectorInstanceId, record.stream, recordKey, batchId, acquisitionMethod, new Date().toISOString()]
+    );
+  }
 }
 
 function hashKey(value: string): string {
@@ -462,26 +503,6 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
       );
       return batchId ? this.get(batchId) : (this.listByConnection(connectorInstanceId, { limit: 1 })[0] ?? null);
     },
-
-    recordRecordProvenance({
-      connectorInstanceId,
-      stream,
-      recordKey,
-      batchId,
-      acquisitionMethod = "owner_artifact",
-      createdAt,
-    }: RecordProvenanceInput): RecordProvenanceResult {
-      const now = createdAt ?? new Date().toISOString();
-      // REVIEWED-DYNAMIC: store-owned provenance mutation.
-      execDynamicSqlAcknowledged(
-        `INSERT OR IGNORE INTO record_acquisition_provenance(
-           connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
-         )
-         VALUES(?, ?, ?, ?, ?, ?)`,
-        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now]
-      );
-      return { batchId, connectorInstanceId, recordKey, stream };
-    },
   };
 }
 
@@ -618,26 +639,6 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
       if (batchId) return await this.get(batchId);
       const rows = await this.listByConnection(connectorInstanceId, { limit: 1 });
       return rows[0] ?? null;
-    },
-
-    async recordRecordProvenance({
-      connectorInstanceId,
-      stream,
-      recordKey,
-      batchId,
-      acquisitionMethod = "owner_artifact",
-      createdAt,
-    }: RecordProvenanceInput): Promise<RecordProvenanceResult> {
-      const now = createdAt ?? new Date().toISOString();
-      await postgresQuery(
-        `INSERT INTO record_acquisition_provenance(
-           connector_instance_id, stream, record_key, batch_id, acquisition_method, created_at
-         )
-         VALUES($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (connector_instance_id, stream, record_key, batch_id) DO NOTHING`,
-        [connectorInstanceId, stream, recordKey, batchId, acquisitionMethod, now]
-      );
-      return { batchId, connectorInstanceId, recordKey, stream };
     },
   };
 }

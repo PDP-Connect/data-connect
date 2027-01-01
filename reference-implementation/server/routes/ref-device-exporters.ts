@@ -559,8 +559,8 @@ export interface MountRefDeviceExportersContext {
   // Record ingest and sync state
   // Schedules an operation onto the SAME per-connector-instance ordered index
   // lane every other writer's derived-index maintenance uses — see
-  // `enqueueDeviceIndexMaintenance`'s header in server/records.ts.
-  enqueueDeviceIndexMaintenance: (
+  // `enqueueBatchIndexMaintenance`'s header in server/records.ts.
+  enqueueBatchIndexMaintenance: (
     connectorInstanceId: string,
     recordCount: number,
     operation: () => Promise<void>
@@ -604,13 +604,13 @@ export interface MountRefDeviceExportersContext {
     storageTarget: StorageTarget,
     records: readonly unknown[],
     options: unknown
-  ) => Promise<readonly { conflict?: boolean; version?: number }[]>;
+  ) => Promise<readonly { conflict?: boolean; resetGeneration?: string; version?: number }[]>;
   insertOrReplayRecordRejection: (input: InsertOrReplayRecordRejectionInput) => Promise<unknown>;
   isDeviceSemanticAttemptSupported: () => boolean;
 
-  maintainDeviceRecordIndexes: (
+  maintainBatchRecordIndexes: (
     storageTarget: StorageTarget,
-    entries: readonly { inputIndex: number; record: unknown; version: number }[],
+    entries: readonly { inputIndex: number; record: unknown; resetGeneration?: string | undefined; version: number }[],
     options: unknown
   ) => Promise<unknown>;
   makeConnectorInstanceSourceBindingKey: (identity: { kind: string; local_binding_name: string }) => string;
@@ -2814,7 +2814,7 @@ async function processDeviceIngestBatch(
     try {
       const storageTarget = referenceLocalDeviceStorageTarget(ctx, connectorId, connectorInstanceId);
       const attemptDeadline = performance.now() + batchAttemptDeadlineMs();
-      const durableVersionByInputIndex = new Map<number, number>();
+      const durableVersionByInputIndex = new Map<number, { resetGeneration: string | undefined; version: number }>();
       let conflicts = 0;
       let nextIndex = start;
       while (nextIndex < records.length) {
@@ -2863,7 +2863,10 @@ async function processDeviceIngestBatch(
             conflicts += 1;
           }
           if (typeof outcome.version === "number") {
-            durableVersionByInputIndex.set(firstIndex + offset, outcome.version);
+            durableVersionByInputIndex.set(firstIndex + offset, {
+              resetGeneration: outcome.resetGeneration,
+              version: outcome.version,
+            });
           }
         }
         await maybeDeviceIngestPhaseFault("after-durable-record", phaseFaultRequestIdentity, nextIndex - 1);
@@ -2914,7 +2917,7 @@ async function processDeviceIngestBatch(
       // collapses duplicate keys to the last input index that wrote them).
       const authoritativeFinalPlan = preparedFinalPlan.map((entry) => ({
         ...entry,
-        version: typeof entry.version === "number" ? entry.version : durableVersionByInputIndex.get(entry.inputIndex),
+        ...(typeof entry.version === "number" ? {} : durableVersionByInputIndex.get(entry.inputIndex)),
       }));
       // Derived indexing is acknowledged independently of durable acceptance,
       // matching ordinary HTTP ingest. The write-time dirty scope is the
@@ -2924,7 +2927,7 @@ async function processDeviceIngestBatch(
       // own unrelated admission semaphore (`withIndexWork`), never the write
       // coordinator, so slow embedding cannot make an unrelated same-instance
       // writer queue behind it. It runs on the shared per-instance ordered
-      // index LANE (`enqueueDeviceIndexMaintenance`) every other writer uses
+      // index LANE (`enqueueBatchIndexMaintenance`) every other writer uses
       // for throughput/scheduling. Correctness against a same-instance direct
       // writer racing this batch's publish comes from the single
       // `records.version` CAS in `maintainRecordIndexes`, not queue ordering.
@@ -2973,8 +2976,8 @@ async function processDeviceIngestBatch(
       // must therefore never race ahead of the durable acknowledgement that
       // makes the collector's retry/replay contract safe.
       ctx
-        .enqueueDeviceIndexMaintenance(connectorInstanceId, authoritativeFinalPlan.length, async () => {
-          const entries = authoritativeFinalPlan.flatMap(({ record, inputIndex, version }) => {
+        .enqueueBatchIndexMaintenance(connectorInstanceId, authoritativeFinalPlan.length, async () => {
+          const entries = authoritativeFinalPlan.flatMap(({ record, inputIndex, resetGeneration, version }) => {
             const { stream } = record as { stream?: unknown };
             if (attemptContext.retiredCoverageDiagnostic && stream === "coverage_diagnostics") {
               // The current signed manifest no longer declares this stream.
@@ -2985,9 +2988,9 @@ async function processDeviceIngestBatch(
             // and has no repair reread either) there is nothing to gate a publish
             // against, so there is nothing safe to publish. Left dirty for the
             // reconcile sweep.
-            return typeof version === "number" ? [{ inputIndex, record, version }] : [];
+            return typeof version === "number" ? [{ inputIndex, record, resetGeneration, version }] : [];
           });
-          await ctx.maintainDeviceRecordIndexes(storageTarget, entries, {
+          await ctx.maintainBatchRecordIndexes(storageTarget, entries, {
             attemptContext,
             concurrency: finalIndexPlanConcurrency(),
           });

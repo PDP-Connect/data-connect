@@ -220,36 +220,21 @@ async function maybeMarkAcquisitionBatchCommitted(
   );
 }
 
-function recordKeyFromIngestRecord(record: unknown): string | null {
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return null;
-  }
-  const value =
-    (record as { key?: unknown; record_key?: unknown }).key ?? (record as { record_key?: unknown }).record_key;
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-async function maybeRecordAcquisitionProvenance(
+/** What every save of this request shares. The artifact is looked up once, before anything is saved. */
+async function recordSaveOptions(
   ctx: MountRsMutationContext,
-  storageNamespace: ConnectorNamespaceLike,
-  batch: AcquisitionBatchLike | null,
-  stream: string,
-  record: unknown
-): Promise<void> {
-  if (!(ctx.recordAcquisitionProvenance && batch?.batchId && storageNamespace.connectorInstanceId)) {
-    return;
-  }
-  const recordKey = recordKeyFromIngestRecord(record);
-  if (!recordKey) {
-    return;
-  }
-  await ctx.recordAcquisitionProvenance({
-    acquisitionMethod: batch.acquisitionMethod ?? "owner_artifact",
-    batchId: batch.batchId,
-    connectorInstanceId: storageNamespace.connectorInstanceId,
-    recordKey,
-    stream,
-  });
+  namespace: ConnectorNamespaceLike,
+  runId: string | null
+): Promise<RecordSaveOptions> {
+  const { connectorInstanceId } = namespace;
+  const batch = connectorInstanceId ? await ctx.getAcquisitionBatchForIngest?.(connectorInstanceId, runId) : null;
+  return {
+    ...(batch?.batchId
+      ? { provenance: { acquisitionMethod: batch.acquisitionMethod ?? "owner_artifact", batchId: batch.batchId } }
+      : {}),
+    requireConnectionAdmission: Boolean(connectorInstanceId),
+    runId,
+  };
 }
 
 // The single-record capability throws raw host errors. Classify via the
@@ -261,13 +246,10 @@ async function ingestRecordClassified(
   ctx: MountRsMutationContext,
   namespace: ConnectorNamespaceLike,
   record: Record<string, unknown>,
-  runId: string | null
+  options: RecordSaveOptions
 ): Promise<unknown> {
   try {
-    return await ctx.ingestRecord(ctx.storageTargetForConnectorNamespace(namespace), record, {
-      requireConnectionAdmission: Boolean(namespace.connectorInstanceId),
-      runId,
-    });
+    return await ctx.ingestRecord(ctx.storageTargetForConnectorNamespace(namespace), record, options);
   } catch (err) {
     const classified = ctx.classifyIngestFailure(err);
     const lineError = new Error(classified.message) as Error & { code: string; retryable: boolean };
@@ -347,6 +329,13 @@ interface ConnectorNamespaceLike {
 interface StorageTargetLike {
   readonly connector_id: string | null;
   readonly connector_instance_id: string | null;
+}
+
+interface RecordSaveOptions {
+  /** The artifact the records came from, saved with each of them. */
+  readonly provenance?: { readonly acquisitionMethod: string; readonly batchId: string };
+  readonly requireConnectionAdmission?: boolean;
+  readonly runId?: string | null;
 }
 
 interface AcquisitionBatchLike {
@@ -465,14 +454,13 @@ export interface MountRsMutationContext {
   readonly ingestRecord: (
     target: StorageTargetLike,
     record: unknown,
-    options?: { requireConnectionAdmission?: boolean; runId?: string | null }
+    options?: RecordSaveOptions
   ) => Promise<unknown>;
   /** Optional common-path batch capability; hosts without it use the ordered fallback. */
   readonly ingestRecords?: (
     target: StorageTargetLike,
     records: readonly unknown[],
-    afterRecord?: (record: unknown, outcome: unknown) => Promise<void>,
-    options?: { requireConnectionAdmission?: boolean; runId?: string | null }
+    options?: RecordSaveOptions
   ) => Promise<readonly unknown[]>;
   readonly insertOrReplayRecordRejection?: (input: {
     auditActorId: string;
@@ -501,9 +489,8 @@ export interface MountRsMutationContext {
     auditTraceId: string | null;
     connectorId: string;
     connectorInstanceId: string;
+    lines: readonly { readonly rawLine: Buffer; readonly recordKey: string | null }[];
     ownerSubjectId: string;
-    rawLine: Buffer;
-    recordKey?: string | null;
     runId?: string | null;
     stream: string;
   }) => Promise<unknown> | unknown;
@@ -525,13 +512,6 @@ export interface MountRsMutationContext {
     data: Buffer | StagedBlob;
   }) => Promise<unknown>;
   readonly putSyncState: (target: StorageTargetLike, map: unknown, args: unknown) => Promise<unknown>;
-  readonly recordAcquisitionProvenance?: (record: {
-    acquisitionMethod: string;
-    batchId: string;
-    connectorInstanceId: string;
-    recordKey: string;
-    stream: string;
-  }) => Promise<unknown> | unknown;
   readonly rejectMutation: (
     res: RouteResponse,
     req: RouteRequest,
@@ -1361,7 +1341,11 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
       }
       let storageNamespace: ConnectorNamespaceLike | null = null;
-      let acquisitionBatchPromise: Promise<AcquisitionBatchLike | null> | null = null;
+      let saveOptions: Promise<RecordSaveOptions> | null = null;
+      const saveOptionsFor = (namespace: ConnectorNamespaceLike): Promise<RecordSaveOptions> => {
+        saveOptions ??= recordSaveOptions(ctx, namespace, runId);
+        return saveOptions;
+      };
       // Explicit owner ingest addresses a concrete storage namespace. Paused
       // connections remain writable for owner-supplied backlog/manual ingest,
       // while connector-only fan-in stays active-only. `allowStatuses` is
@@ -1385,7 +1369,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         return storageNamespace;
       };
       const { ingestRecords } = ctx;
-      // Each record is saved on its own, so a request that fails can still have saved some.
+      // Records are saved in groups, so a request that fails can still have saved some.
       let savedCount = 0;
       const dependencies: RecordsIngestDependencies = {
         hasManifestStream: async (cid: string, streamName: string) => {
@@ -1394,21 +1378,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         },
         ingestRecord: async (cid: string, _cin: string | null, record: Record<string, unknown>) => {
           const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, _cin));
-          const result = await ingestRecordClassified(ctx, namespace, record, runId);
+          const result = await ingestRecordClassified(ctx, namespace, record, await saveOptionsFor(namespace));
           savedCount += 1;
-          if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
-            acquisitionBatchPromise ??= Promise.resolve(
-              ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
-            );
-            await maybeRecordAcquisitionProvenance(
-              ctx,
-              namespace,
-              await acquisitionBatchPromise,
-              // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-              req.params.stream ?? "",
-              record
-            );
-          }
           return result;
         },
         insertOrReplayRejection: async (input) => {
@@ -1426,9 +1397,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
             auditTraceId: mutationContext.traceId,
             connectorId: input.connectorId,
             connectorInstanceId: input.connectorInstanceId,
+            lines: input.lines,
             ownerSubjectId,
-            rawLine: input.rawLine,
-            recordKey: input.recordKey ?? null,
             runId: input.runId ?? runId,
             stream: input.stream,
           });
@@ -1445,34 +1415,10 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                 records: readonly Record<string, unknown>[]
               ): Promise<readonly IngestLineResult[]> {
                 const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, cin));
-                // biome-ignore lint/suspicious/noUnnecessaryConditions: Express route params are nullable at runtime even though the local adapter type narrows them.
-                const streamName = req.params.stream ?? "";
-                const getAcquisitionBatch = ctx.getAcquisitionBatchForIngest;
-                const connectorInstanceIdForBatch = namespace.connectorInstanceId;
-                const afterRecord = async function afterRecord(record: unknown, outcome: unknown): Promise<void> {
-                  const outcomeError = batchOutcomeError(outcome);
-                  if (outcomeError) {
-                    return;
-                  }
-                  if (!(getAcquisitionBatch && connectorInstanceIdForBatch)) {
-                    return;
-                  }
-                  acquisitionBatchPromise ??= Promise.resolve(
-                    getAcquisitionBatch(connectorInstanceIdForBatch, runId) ?? null
-                  );
-                  await maybeRecordAcquisitionProvenance(
-                    ctx,
-                    namespace,
-                    await acquisitionBatchPromise,
-                    streamName,
-                    record
-                  );
-                };
                 const outcomes = await ingestRecords(
                   ctx.storageTargetForConnectorNamespace(namespace),
                   records,
-                  afterRecord,
-                  { requireConnectionAdmission: Boolean(namespace.connectorInstanceId), runId }
+                  await saveOptionsFor(namespace)
                 );
                 savedCount += outcomes.filter((outcome) => batchOutcomeError(outcome) === null).length;
                 return mapBatchIngestOutcomes(records, outcomes);

@@ -61,11 +61,16 @@ export interface MarkAcceptedRecordRejectionsStaleInput {
   readonly auditTraceId?: string | null;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  /** The accepted lines of one request, in their order. */
+  readonly lines: readonly AcceptedLine[];
   readonly ownerSubjectId: string;
-  readonly rawLine: Buffer | string;
-  readonly recordKey?: string | null;
   readonly runId?: string | null;
   readonly stream: string;
+}
+
+export interface AcceptedLine {
+  readonly rawLine: Buffer | string;
+  readonly recordKey?: string | null;
 }
 
 export interface RecordRejectionReceipt {
@@ -802,26 +807,42 @@ export function deleteSqliteRecordRejectionsForConnection(args: {
   return deleted;
 }
 
+/** Each accepted line's digest with its record key. Of two equal lines the first one counts. */
+function acceptedKeyByDigest(input: MarkAcceptedRecordRejectionsStaleInput): Map<string, string | null> {
+  assertRequiredInputStrings({ ...input, inputIndex: 0, rawLine: "", reasonCode: "accepted_record" });
+  const keys = new Map<string, string | null>();
+  for (const { rawLine, recordKey } of input.lines) {
+    if (!hasNonEmptyRawLine(rawLine)) {
+      throw new RecordRejectionStoreError("invalid_rejection_input", "rawLine is required.", { retryable: false });
+    }
+    const digest = sha256Hex(Buffer.isBuffer(rawLine) ? rawLine : Buffer.from(rawLine, "utf8"));
+    if (!keys.has(digest)) {
+      keys.set(digest, recordKey ?? null);
+    }
+  }
+  return keys;
+}
+
 export function markSqliteAcceptedRecordRejectionsStaleInTransaction(
   db: SqliteRecordRejectionTransactionHandle,
   input: MarkAcceptedRecordRejectionsStaleInput
 ): number {
-  assertRequiredInputStrings({ ...input, inputIndex: 0, rawLine: input.rawLine, reasonCode: "accepted_record" });
-  if (!hasNonEmptyRawLine(input.rawLine)) {
-    throw new RecordRejectionStoreError("invalid_rejection_input", "rawLine is required.", { retryable: false });
-  }
   const acceptedAt = nowIso();
-  return execOn(db, referenceQueries.recordRejectionsMarkAcceptedStale, [
-    input.runId ?? null,
-    input.recordKey ?? null,
-    acceptedAt,
-    acceptedAt,
-    input.ownerSubjectId,
-    input.connectorInstanceId,
-    input.connectorId,
-    input.stream,
-    sha256Hex(Buffer.isBuffer(input.rawLine) ? input.rawLine : Buffer.from(input.rawLine, "utf8")),
-  ]).changes;
+  let changed = 0;
+  for (const [payloadSha256, recordKey] of acceptedKeyByDigest(input)) {
+    changed += execOn(db, referenceQueries.recordRejectionsMarkAcceptedStale, [
+      input.runId ?? null,
+      recordKey,
+      acceptedAt,
+      acceptedAt,
+      input.ownerSubjectId,
+      input.connectorInstanceId,
+      input.connectorId,
+      input.stream,
+      payloadSha256,
+    ]).changes;
+  }
+  return changed;
 }
 
 export function markSqliteAcceptedRecordRejectionsStale(input: MarkAcceptedRecordRejectionsStaleInput): number {
@@ -1056,33 +1077,31 @@ export async function markPostgresAcceptedRecordRejectionsStaleWithClient(
   client: PoolClient,
   input: MarkAcceptedRecordRejectionsStaleInput
 ): Promise<number> {
-  assertRequiredInputStrings({ ...input, inputIndex: 0, rawLine: input.rawLine, reasonCode: "accepted_record" });
-  if (!hasNonEmptyRawLine(input.rawLine)) {
-    throw new RecordRejectionStoreError("invalid_rejection_input", "rawLine is required.", { retryable: false });
-  }
+  const accepted = acceptedKeyByDigest(input);
   const acceptedAt = nowIso();
   const result = await client.query(
-    `UPDATE record_rejections
+    `UPDATE record_rejections r
         SET status = 'stale_after_acceptance',
             accepted_run_id = $1,
-            accepted_record_key = $2,
-            accepted_at = $3,
-            last_seen_at = $3
-      WHERE owner_subject_id = $4
-        AND connector_instance_id = $5
-        AND connector_id = $6
-        AND stream = $7
-        AND payload_sha256 = $8
-        AND status = 'pending'`,
+            accepted_record_key = sent.record_key,
+            accepted_at = $2,
+            last_seen_at = $2
+       FROM unnest($7::text[], $8::text[]) AS sent(payload_sha256, record_key)
+      WHERE r.owner_subject_id = $3
+        AND r.connector_instance_id = $4
+        AND r.connector_id = $5
+        AND r.stream = $6
+        AND r.payload_sha256 = sent.payload_sha256
+        AND r.status = 'pending'`,
     [
       input.runId ?? null,
-      input.recordKey ?? null,
       acceptedAt,
       input.ownerSubjectId,
       input.connectorInstanceId,
       input.connectorId,
       input.stream,
-      sha256Hex(Buffer.isBuffer(input.rawLine) ? input.rawLine : Buffer.from(input.rawLine, "utf8")),
+      [...accepted.keys()],
+      [...accepted.values()],
     ]
   );
   return result.rowCount ?? 0;

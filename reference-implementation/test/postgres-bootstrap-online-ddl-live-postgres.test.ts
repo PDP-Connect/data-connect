@@ -208,6 +208,12 @@ if (POSTGRES_URL) {
           lock: "LOCK TABLE",
         },
         {
+          name: "pdpp_touch_connector_summary_records",
+          stale: staleTrigger("pdpp_touch_connector_summary_records"),
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+        },
+        {
           name: "pdpp_touch_connector_summary_source_row",
           stale: staleTrigger("pdpp_touch_connector_summary_source_row"),
           boot: sourceRevision as (client: PoolClient) => Promise<void>,
@@ -238,8 +244,8 @@ if (POSTGRES_URL) {
       const rowBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_record_live_count_row' AND pronamespace = to_regnamespace(current_schema())"
       );
-      assert.ok(rowBody.rows[0]?.prosrc.includes("TG_OP = 'UPDATE'"), "row guard reinstalled");
-      assert.ok(rowBody.rows[0]?.prosrc.includes("NOT OLD.deleted"), "deleted guard reinstalled");
+      assert.ok(rowBody.rows[0]?.prosrc.includes("TG_OP = 'UPDATE'"), "update branch reinstalled");
+      assert.ok(rowBody.rows[0]?.prosrc.includes("FROM old_rows WHERE NOT deleted"), "deleted guard reinstalled");
       const advanceBody = await postgresQuery<{ prosrc: string }>(
         "SELECT prosrc FROM pg_proc WHERE proname = 'pdpp_advance_connector_summary_source_revision' AND pronamespace = to_regnamespace(current_schema())"
       );
@@ -423,13 +429,19 @@ if (POSTGRES_URL) {
         },
         {
           name: "pdpp_record_live_count_row",
-          drift: `DROP TRIGGER pdpp_record_live_counts ON records;
+          drift: `DROP TRIGGER pdpp_record_live_counts_insert ON records;
+            DROP TRIGGER pdpp_record_live_counts_update ON records;
+            DROP TRIGGER pdpp_record_live_counts_delete ON records;
             DROP FUNCTION pdpp_record_live_count_row();
             CREATE FUNCTION pdpp_record_live_count_row()
               RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
           boot: liveCounts as (client: PoolClient) => Promise<void>,
           lock: "LOCK TABLE records",
-          triggers: [["records", "pdpp_record_live_counts"]],
+          triggers: [
+            ["records", "pdpp_record_live_counts_insert"],
+            ["records", "pdpp_record_live_counts_update"],
+            ["records", "pdpp_record_live_counts_delete"],
+          ],
         },
         {
           name: "pdpp_record_live_count_truncate",
@@ -442,9 +454,26 @@ if (POSTGRES_URL) {
           triggers: [["records", "pdpp_record_live_counts_truncate"]],
         },
         {
+          name: "pdpp_touch_connector_summary_records",
+          drift: `DROP TRIGGER pdpp_source_revision_records_insert ON records;
+            DROP TRIGGER pdpp_source_revision_records_update ON records;
+            DROP TRIGGER pdpp_source_revision_records_delete ON records;
+            DROP TRIGGER pdpp_source_revision_records_truncate ON records;
+            DROP FUNCTION pdpp_touch_connector_summary_records();
+            CREATE FUNCTION pdpp_touch_connector_summary_records()
+              RETURNS VOID LANGUAGE plpgsql AS $function$ BEGIN END; $function$`,
+          boot: sourceRevision as (client: PoolClient) => Promise<void>,
+          lock: "LOCK TABLE",
+          triggers: [
+            ["records", "pdpp_source_revision_records_insert"],
+            ["records", "pdpp_source_revision_records_update"],
+            ["records", "pdpp_source_revision_records_delete"],
+            ["records", "pdpp_source_revision_records_truncate"],
+          ],
+        },
+        {
           name: "pdpp_touch_connector_summary_source_row",
-          drift: `DROP TRIGGER pdpp_source_revision_records ON records;
-            DROP TRIGGER pdpp_source_revision_version_counter ON version_counter;
+          drift: `DROP TRIGGER pdpp_source_revision_version_counter ON version_counter;
             DROP TRIGGER pdpp_source_revision_connector_schedules ON connector_schedules;
             DROP TRIGGER pdpp_source_revision_controller_active_runs ON controller_active_runs;
             DROP TRIGGER pdpp_source_revision_retained_size_connection ON retained_size_connection;
@@ -457,7 +486,6 @@ if (POSTGRES_URL) {
           boot: sourceRevision as (client: PoolClient) => Promise<void>,
           lock: "LOCK TABLE",
           triggers: [
-            ["records", "pdpp_source_revision_records"],
             ["version_counter", "pdpp_source_revision_version_counter"],
             ["connector_schedules", "pdpp_source_revision_connector_schedules"],
             ["controller_active_runs", "pdpp_source_revision_controller_active_runs"],
@@ -579,17 +607,17 @@ if (POSTGRES_URL) {
         `CREATE TABLE pdpp_test_other (id INTEGER);
          CREATE FUNCTION pdpp_record_live_count_apply() RETURNS TRIGGER LANGUAGE plpgsql
            AS $function$ BEGIN RETURN NULL; END; $function$;
-         CREATE TRIGGER pdpp_record_live_counts AFTER INSERT ON pdpp_test_other
+         CREATE TRIGGER pdpp_record_live_counts_insert AFTER INSERT ON pdpp_test_other
            FOR EACH ROW EXECUTE FUNCTION pdpp_record_live_count_apply()`
       );
       await assert.rejects(recorded(liveCounts), /pdpp_test_other/);
       assert.equal(
-        await otherTriggerCount("pdpp_test_other", "pdpp_record_live_counts"),
+        await otherTriggerCount("pdpp_test_other", "pdpp_record_live_counts_insert"),
         "1",
         "same-named trigger on another table left in place (live counts)"
       );
       await postgresQuery(
-        `DROP TRIGGER pdpp_record_live_counts ON pdpp_test_other;
+        `DROP TRIGGER pdpp_record_live_counts_insert ON pdpp_test_other;
          DROP TABLE pdpp_test_other`
       );
       // The leftover zero-argument overload is no longer blocked, so the next boot drops it.
@@ -600,17 +628,17 @@ if (POSTGRES_URL) {
         `CREATE TABLE pdpp_test_other (id INTEGER);
          CREATE FUNCTION pdpp_advance_connector_summary_source_revision() RETURNS TRIGGER LANGUAGE plpgsql
            AS $function$ BEGIN RETURN NULL; END; $function$;
-         CREATE TRIGGER pdpp_source_revision_records AFTER INSERT ON pdpp_test_other
+         CREATE TRIGGER pdpp_source_revision_records_insert AFTER INSERT ON pdpp_test_other
            FOR EACH ROW EXECUTE FUNCTION pdpp_advance_connector_summary_source_revision()`
       );
       await assert.rejects(recorded(sourceRevision), /pdpp_test_other/);
       assert.equal(
-        await otherTriggerCount("pdpp_test_other", "pdpp_source_revision_records"),
+        await otherTriggerCount("pdpp_test_other", "pdpp_source_revision_records_insert"),
         "1",
         "same-named trigger on another table left in place (source revision)"
       );
       await postgresQuery(
-        `DROP TRIGGER pdpp_source_revision_records ON pdpp_test_other;
+        `DROP TRIGGER pdpp_source_revision_records_insert ON pdpp_test_other;
          DROP TABLE pdpp_test_other`
       );
       assert.ok((await recorded(sourceRevision)).some((sql) => sql.includes("LOCK TABLE")));

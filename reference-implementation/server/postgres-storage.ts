@@ -6654,8 +6654,6 @@ const SOURCE_REVISION_SOURCE_ROW_BODY = `
       DECLARE
         new_id TEXT;
         old_id TEXT;
-        new_record_id BIGINT;
-        old_record_id BIGINT;
         new_row JSONB;
         old_row JSONB;
       BEGIN
@@ -6669,9 +6667,6 @@ const SOURCE_REVISION_SOURCE_ROW_BODY = `
               NULLIF(new_row->'data_json'->>'connection_id', '')
             );
           END IF;
-          IF TG_TABLE_NAME = 'records' THEN
-            new_record_id := NULLIF(new_row->>'id', '')::bigint;
-          END IF;
         END IF;
         IF TG_OP <> 'INSERT' THEN
           old_row := to_jsonb(OLD);
@@ -6683,9 +6678,6 @@ const SOURCE_REVISION_SOURCE_ROW_BODY = `
               NULLIF(old_row->'data_json'->>'connection_id', '')
             );
           END IF;
-          IF TG_TABLE_NAME = 'records' THEN
-            old_record_id := NULLIF(old_row->>'id', '')::bigint;
-          END IF;
         END IF;
         IF new_id IS NOT NULL THEN
           PERFORM pdpp_advance_connector_summary_source_revision(new_id);
@@ -6693,28 +6685,53 @@ const SOURCE_REVISION_SOURCE_ROW_BODY = `
         IF old_id IS NOT NULL AND old_id IS DISTINCT FROM new_id THEN
           PERFORM pdpp_advance_connector_summary_source_revision(old_id);
         END IF;
-        -- A chunk receipt proves only its id prefix. A records append above
-        -- the boundary may advance the broad source_revision but leaves that
-        -- prefix intact; a mutation at or below it must delete the receipt in
-        -- this same writer transaction so the next page restarts from zero.
-        IF TG_TABLE_NAME = 'records' THEN
-          IF new_id IS NOT NULL AND new_record_id IS NOT NULL THEN
-            DELETE FROM connector_summary_evidence_repair_chunk
-             WHERE connector_instance_id = new_id
-               AND new_record_id <= resume_after_id;
-          END IF;
-          IF old_id IS NOT NULL AND old_record_id IS NOT NULL THEN
-            DELETE FROM connector_summary_evidence_repair_chunk
-             WHERE connector_instance_id = old_id
-               AND old_record_id <= resume_after_id;
-          END IF;
-        END IF;
         IF TG_OP = 'DELETE' THEN
           RETURN OLD;
         END IF;
         RETURN NEW;
       END;
       `;
+/** Advance each source that `rows` names once, in one order for all writers, and drop its repair chunk if it is stale. */
+const touchSourcesOfRecords = (rows: string) => `
+          FOR touched IN
+            SELECT connector_instance_id AS source_id, MIN(id) AS first_record_id FROM (${rows}) changed
+             GROUP BY connector_instance_id ORDER BY connector_instance_id
+          LOOP
+            PERFORM pdpp_advance_connector_summary_source_revision(touched.source_id);
+            DELETE FROM connector_summary_evidence_repair_chunk
+             WHERE connector_instance_id = touched.source_id
+               AND touched.first_record_id <= resume_after_id;
+          END LOOP;`;
+// Records change many at a time, so their trigger runs once for each statement: one new version of the source's row
+// for a save of many records, not one for each. A mixed upsert runs it for its inserts and for its updates.
+const SOURCE_REVISION_RECORDS_BODY = `
+      DECLARE
+        touched RECORD;
+      BEGIN
+        -- A chunk receipt proves only its id prefix. A records append above
+        -- the boundary may advance the broad source_revision but leaves that
+        -- prefix intact; a mutation at or below it must delete the receipt in
+        -- this same writer transaction so the next page restarts from zero.
+        IF TG_OP = 'INSERT' THEN${touchSourcesOfRecords("SELECT connector_instance_id, id FROM new_rows")}
+        ELSIF TG_OP = 'UPDATE' THEN${touchSourcesOfRecords(
+          "SELECT connector_instance_id, id FROM new_rows UNION ALL SELECT connector_instance_id, id FROM old_rows"
+        )}
+        ELSIF TG_OP = 'DELETE' THEN${touchSourcesOfRecords("SELECT connector_instance_id, id FROM old_rows")}
+        ELSE
+          -- TRUNCATE names no row: every source and every chunk.
+          PERFORM pdpp_advance_connector_summary_source_revision(ci.connector_instance_id)
+             FROM (SELECT connector_instance_id FROM connector_instances ORDER BY connector_instance_id) ci;
+          DELETE FROM connector_summary_evidence_repair_chunk;
+        END IF;
+        RETURN NULL;
+      END;
+      `;
+const RECORDS_SOURCE_REVISION_TRIGGERS = [
+  { event: "INSERT", name: "pdpp_source_revision_records_insert", newTable: "new_rows", oldTable: null, type: 4 },
+  { event: "UPDATE", name: "pdpp_source_revision_records_update", newTable: "new_rows", oldTable: "old_rows", type: 16 },
+  { event: "DELETE", name: "pdpp_source_revision_records_delete", newTable: null, oldTable: "old_rows", type: 8 },
+  { event: "TRUNCATE", name: "pdpp_source_revision_records_truncate", newTable: null, oldTable: null, type: 32 },
+] as const;
 const SOURCE_REVISION_INSTANCE_BODY = `
       BEGIN
         PERFORM pdpp_advance_connector_summary_source_revision(NEW.connector_instance_id);
@@ -6773,15 +6790,17 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
             WHERE p.pronamespace = to_regnamespace(current_schema())
               AND p.proname IN ('pdpp_advance_connector_summary_source_revision',
                                 'pdpp_touch_connector_summary_source_row',
+                                'pdpp_touch_connector_summary_records',
                                 'pdpp_touch_connector_summary_instance',
-                                'pdpp_touch_connector_summary_manifest')) = 4
+                                'pdpp_touch_connector_summary_manifest')) = 5
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
           ('pdpp_advance_connector_summary_source_revision', 'text', 'void', 'plpgsql',
             ARRAY['target_id']::text[], $1::text),
           ('pdpp_touch_connector_summary_source_row', '', 'trigger', 'plpgsql', NULL::text[], $2::text),
           ('pdpp_touch_connector_summary_instance', '', 'trigger', 'plpgsql', NULL::text[], $3::text),
-          ('pdpp_touch_connector_summary_manifest', '', 'trigger', 'plpgsql', NULL::text[], $4::text)
+          ('pdpp_touch_connector_summary_manifest', '', 'trigger', 'plpgsql', NULL::text[], $4::text),
+          ('pdpp_touch_connector_summary_records', '', 'trigger', 'plpgsql', NULL::text[], $5::text)
         ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
@@ -6805,7 +6824,6 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
           ('connectors', 'pdpp_source_revision_connectors_update', 'pdpp_touch_connector_summary_manifest', 17, ARRAY['connector_id','manifest']::text[]),
           ('connectors', 'pdpp_source_revision_connectors_insert', 'pdpp_touch_connector_summary_manifest', 5, ARRAY[]::text[]),
           ('connectors', 'pdpp_source_revision_connectors_delete', 'pdpp_touch_connector_summary_manifest', 9, ARRAY[]::text[]),
-          ('records', 'pdpp_source_revision_records', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
           ('version_counter', 'pdpp_source_revision_version_counter', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
           ('connector_schedules', 'pdpp_source_revision_connector_schedules', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
           ('controller_active_runs', 'pdpp_source_revision_controller_active_runs', 'pdpp_touch_connector_summary_source_row', 29, ARRAY[]::text[]),
@@ -6830,12 +6848,34 @@ async function postgresConnectorSummarySourceRevisionCurrent(_scope: SystemScope
             ) = expected.column_names
         )
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM jsonb_to_recordset($6::jsonb) AS expected(name text, type int, "oldTable" text, "newTable" text)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          JOIN pg_class c ON c.oid = t.tgrelid
+          JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = 'records'
+            AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
+            AND t.tgtype = expected.type AND t.tgqual IS NULL AND t.tgnargs = 0
+            AND t.tgconstraint = 0 AND t.tgattr::text = ''
+            AND t.tgoldtable IS NOT DISTINCT FROM expected."oldTable"
+            AND t.tgnewtable IS NOT DISTINCT FROM expected."newTable"
+            AND p.pronamespace = c.relnamespace AND p.proname = 'pdpp_touch_connector_summary_records' AND p.pronargs = 0
+        )
+      )
       AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
                        WHERE NOT t.tgisinternal AND c.relnamespace = to_regnamespace(current_schema())
-                         AND c.relname IN ('record_changes','blobs','blob_bindings','run_history',
+                         AND c.relname IN ('records','record_changes','blobs','blob_bindings','run_history',
                                            'retained_size_record_family','retained_size_top_rows')
                          AND t.tgname = 'pdpp_source_revision_' || c.relname)
-    ) AS current`, [SOURCE_REVISION_ADVANCE_BODY, SOURCE_REVISION_SOURCE_ROW_BODY, SOURCE_REVISION_INSTANCE_BODY, SOURCE_REVISION_MANIFEST_BODY]);
+    ) AS current`, [
+      SOURCE_REVISION_ADVANCE_BODY,
+      SOURCE_REVISION_SOURCE_ROW_BODY,
+      SOURCE_REVISION_INSTANCE_BODY,
+      SOURCE_REVISION_MANIFEST_BODY,
+      SOURCE_REVISION_RECORDS_BODY,
+      JSON.stringify(RECORDS_SOURCE_REVISION_TRIGGERS),
+    ]);
   return result.rows[0]?.current === true;
 }
 
@@ -6843,7 +6883,6 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
   // The repair advances every connection's source revision, which is install-wide work.
   requireSystemScope(scope);
   const sourceTables = [
-    "records",
     "version_counter",
     "connector_schedules",
     "controller_active_runs",
@@ -6856,6 +6895,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
     "manifest_write_violations",
   ] as const;
   const legacySourceTables = [
+    "records", // Its row trigger; the statement triggers have other names.
     "record_changes",
     "blobs",
     "blob_bindings",
@@ -6925,6 +6965,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
             JOIN (VALUES
               ('pdpp_advance_connector_summary_source_revision', 'text', 'void', ARRAY['target_id']::text[]),
               ('pdpp_touch_connector_summary_source_row', '', 'trigger', NULL::text[]),
+              ('pdpp_touch_connector_summary_records', '', 'trigger', NULL::text[]),
               ('pdpp_touch_connector_summary_instance', '', 'trigger', NULL::text[]),
               ('pdpp_touch_connector_summary_manifest', '', 'trigger', NULL::text[])
             ) AS expected(name, args, return_type, arg_names) ON expected.name = p.proname
@@ -6954,7 +6995,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
                                                 ('connectors', 'pdpp_source_revision_connectors_update'),
                                                 ('connectors', 'pdpp_source_revision_connectors_insert'),
                                                 ('connectors', 'pdpp_source_revision_connectors_delete'),
-                                                ('records', 'pdpp_source_revision_records'),
+                                                ('records', 'pdpp_source_revision_records'), ${RECORDS_SOURCE_REVISION_TRIGGERS.map(({ name }) => `('records', '${name}')`).join(", ")},
                                                 ('version_counter', 'pdpp_source_revision_version_counter'),
                                                 ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
                                                 ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
@@ -6989,7 +7030,7 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
                                                 ('connectors', 'pdpp_source_revision_connectors_update'),
                                                 ('connectors', 'pdpp_source_revision_connectors_insert'),
                                                 ('connectors', 'pdpp_source_revision_connectors_delete'),
-                                                ('records', 'pdpp_source_revision_records'),
+                                                ('records', 'pdpp_source_revision_records'), ${RECORDS_SOURCE_REVISION_TRIGGERS.map(({ name }) => `('records', '${name}')`).join(", ")},
                                                 ('version_counter', 'pdpp_source_revision_version_counter'),
                                                 ('connector_schedules', 'pdpp_source_revision_connector_schedules'),
                                                 ('controller_active_runs', 'pdpp_source_revision_controller_active_runs'),
@@ -7024,6 +7065,11 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
       LANGUAGE plpgsql
       AS $function$${SOURCE_REVISION_SOURCE_ROW_BODY}$function$;
 
+      CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_records()
+      RETURNS TRIGGER
+      LANGUAGE plpgsql
+      AS $function$${SOURCE_REVISION_RECORDS_BODY}$function$;
+
       CREATE OR REPLACE FUNCTION pdpp_touch_connector_summary_instance()
       RETURNS TRIGGER
       LANGUAGE plpgsql
@@ -7038,6 +7084,8 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
       ALTER FUNCTION pdpp_advance_connector_summary_source_revision(TEXT) RESET ALL;
       ALTER FUNCTION pdpp_touch_connector_summary_source_row() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_touch_connector_summary_source_row() RESET ALL;
+      ALTER FUNCTION pdpp_touch_connector_summary_records() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
+      ALTER FUNCTION pdpp_touch_connector_summary_records() RESET ALL;
       ALTER FUNCTION pdpp_touch_connector_summary_instance() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
       ALTER FUNCTION pdpp_touch_connector_summary_instance() RESET ALL;
       ALTER FUNCTION pdpp_touch_connector_summary_manifest() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
@@ -7080,6 +7128,17 @@ async function installPostgresConnectorSummarySourceRevisionPrimitive(scope: Sys
         CREATE TRIGGER ${trigger}
           ${timing} ${operations} ON ${table}
           FOR EACH ROW EXECUTE FUNCTION pdpp_touch_connector_summary_source_row();
+      `);
+    }
+
+    for (const { event, name, newTable, oldTable } of RECORDS_SOURCE_REVISION_TRIGGERS) {
+      const tables = [oldTable && `OLD TABLE AS ${oldTable}`, newTable && `NEW TABLE AS ${newTable}`].filter(Boolean);
+      // biome-ignore lint/performance/noAwaitInLoops: trigger DDL must run sequentially inside one transaction.
+      await client.query(`
+        DROP TRIGGER IF EXISTS ${name} ON records;
+        CREATE TRIGGER ${name}
+          AFTER ${event} ON records ${tables.length > 0 ? `REFERENCING ${tables.join(" ")}` : ""}
+          FOR EACH STATEMENT EXECUTE FUNCTION pdpp_touch_connector_summary_records();
       `);
     }
 

@@ -190,11 +190,11 @@ function mountRealIngestRoute(opts: {
     }),
     ...(opts.useBatchCapability
       ? {
-          ingestRecords: (target: unknown, records: unknown, afterRecord: unknown, options: unknown) =>
+          ingestRecords: (target: unknown, records: unknown, options: unknown) =>
             ingestRecords(
               target as Parameters<typeof ingestRecords>[0],
               records as Parameters<typeof ingestRecords>[1],
-              afterRecord as Parameters<typeof ingestRecords>[2],
+              undefined,
               options as Parameters<typeof ingestRecords>[3]
             ),
         }

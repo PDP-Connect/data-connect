@@ -20,8 +20,8 @@
  * file proves that scenario is caught anyway, incrementally, with no
  * fleet-wide scan of any kind:
  *
- *   - `connector_instances.source_revision` is advanced by the row-level
- *     trigger `pdpp_source_revision_records`
+ *   - `connector_instances.source_revision` is advanced by the statement
+ *     triggers `pdpp_source_revision_records_*` (on SQLite: row triggers)
  *     (`ensurePostgresConnectorSummarySourceRevisionPrimitive`,
  *     postgres-storage.ts; SQLite equivalent in db.ts), which fires on
  *     EVERY INSERT/UPDATE/DELETE to `records` -- unconditionally, regardless
@@ -128,14 +128,14 @@ test(
 
       // Simulate what "no incremental detection mechanism exists" would look
       // like: mutate `records` through a path that does NOT go through the
-      // real table (and therefore does not fire `pdpp_source_revision_records`)
+      // real table (and therefore does not fire `pdpp_source_revision_records_insert`)
       // by disabling the trigger for this session only, proving the trigger
       // -- not some other side effect of the write -- is what closes the gap.
-      await postgresQuery("ALTER TABLE records DISABLE TRIGGER pdpp_source_revision_records", []);
+      await postgresQuery("ALTER TABLE records DISABLE TRIGGER pdpp_source_revision_records_insert", []);
       try {
         await insertRecordBypassingVersionCounter(id, "direct-write-1");
       } finally {
-        await postgresQuery("ALTER TABLE records ENABLE TRIGGER pdpp_source_revision_records", []);
+        await postgresQuery("ALTER TABLE records ENABLE TRIGGER pdpp_source_revision_records_insert", []);
       }
 
       const afterRevision = await postgresQuery(

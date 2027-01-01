@@ -33,6 +33,7 @@ import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMay
 import { isAppendOnlyStream } from "./append-only-records.ts";
 import { encodeKey } from "./record-key.ts";
 import { crashPoint } from "./crash-point.ts";
+import { type RecordProvenance, recordProvenancePostgres } from "./stores/acquisition-batch-store.ts";
 import {
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -212,6 +213,7 @@ interface RecordIdentity {
 }
 
 interface PgRow {
+  revision?: string;
   __fk?: string | null;
   __rn?: number;
   binding_inserted?: boolean;
@@ -390,6 +392,8 @@ interface IngestOptions {
   eraseContent?: PostgresContentErasure;
   /** The key was read back from storage (delete by id); skip the producer identity guard. */
   keyIsStored?: boolean;
+  /** See RecordIngestOptions.provenance in server/records.ts. */
+  provenance?: RecordProvenance;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
   requireConnectionAdmission?: boolean;
   /** See RecordIngestOptions.runId in server/records.ts. */
@@ -405,6 +409,8 @@ interface IngestOutcome {
   /** The size delta committed with the write; the caller must not add it again. */
   retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
+  /** See RecordIngestOutcome.resetGeneration in server/records.ts. */
+  resetGeneration?: string;
   version?: number;
 }
 
@@ -413,6 +419,7 @@ interface DurableIngestOutcome {
   op?: "upsert" | "delete";
   retainedSizeDelta?: JsonObject;
   retainedSizeDeltaApplied?: boolean;
+  resetGeneration?: string;
   selfHeal?: boolean;
   version?: number;
 }
@@ -768,7 +775,13 @@ function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null)
   });
 }
 
-const manifestStreamCache = new Map<string, ManifestStream | null>();
+/** A stream's declaration, and a token that differs after every change of the connector's stored declaration. */
+interface StreamDeclaration {
+  revision: string | null;
+  stream: ManifestStream | null;
+}
+
+const manifestStreamCache = new Map<string, StreamDeclaration>();
 
 function manifestStreamFromFacts(facts: {
   appendOnly?: boolean;
@@ -818,21 +831,29 @@ function normalizeManifestRow(row: PgRow | null | undefined): ConnectorManifest 
 }
 
 async function getCachedPostgresManifestStream(connectorId: string, stream: string): Promise<ManifestStream | null> {
+  return (await getCachedPostgresDeclaration(connectorId, stream)).stream;
+}
+
+async function getCachedPostgresDeclaration(connectorId: string, stream: string): Promise<StreamDeclaration> {
   const key = manifestStreamCacheKey(connectorId, stream);
-  if (manifestStreamCache.has(key)) {
-    return manifestStreamCache.get(key) ?? null;
+  const cached = manifestStreamCache.get(key);
+  if (cached) {
+    return cached;
   }
 
   const result = await postgresQuery(
-    `SELECT manifest
+    `SELECT manifest, xmin::text AS revision
        FROM connectors
       WHERE connector_id = $1`,
     [connectorId]
   );
   const manifest = normalizeManifestRow((result.rows[0] as PgRow | undefined) ?? undefined);
-  const manifestStream = getManifestStream(manifest, stream);
-  manifestStreamCache.set(key, manifestStream);
-  return manifestStream;
+  const declaration = {
+    revision: (result.rows[0]?.revision as string | undefined) ?? null,
+    stream: getManifestStream(manifest, stream),
+  };
+  manifestStreamCache.set(key, declaration);
+  return declaration;
 }
 
 function manifestConnectorId(manifest: ConnectorManifest | null | undefined): string | null {
@@ -1160,6 +1181,7 @@ export function postgresPrepareDeviceFinalRecords(
   return withPostgresTransaction(
     async (client) => {
       const result: DevicePreparePlanEntry[] = [];
+      const resetGeneration = await readPostgresRecordResetGeneration(client, connectorInstanceId);
       await plan.reduce(async (previous, entry) => {
         await previous;
         const input = entry.record;
@@ -1176,6 +1198,7 @@ export function postgresPrepareDeviceFinalRecords(
           result.push({
             ...entry,
             record: { ...input, data: {}, op: "delete" },
+            resetGeneration,
             version: current ? Number(current.version) : undefined,
           });
           return;
@@ -1207,6 +1230,7 @@ export function postgresPrepareDeviceFinalRecords(
             emitted_at: current.emitted_at || input.emitted_at,
             op: "upsert",
           },
+          resetGeneration,
           version: Number(current.version),
         });
       }, Promise.resolve());
@@ -2000,14 +2024,14 @@ export async function __buildPostgresExpansionQueryForTest(args: {
  * statement, no read-then-write window); the floor folding is Postgres-only
  * because the live drift was Postgres-only.
  */
-/** Allocate `count` versions in a row and return the last one. */
+/** Allocate `count` versions in a row. Returns the last one, and the clear of the source they come after. */
 async function allocateNextVersion(
   client: PgClient,
   connectorId: string,
   connectorInstanceId: string,
   stream: string,
   count = 1
-): Promise<number> {
+): Promise<{ resetGeneration: string; version: number }> {
   const result = await client.query(
     `INSERT INTO version_counter (connector_id, connector_instance_id, stream, max_version)
      VALUES (
@@ -2030,14 +2054,15 @@ async function allocateNextVersion(
                         WHERE connector_instance_id = version_counter.connector_instance_id
                           AND stream = version_counter.stream), 0)
            ) + $4::bigint
-     RETURNING max_version`,
+     RETURNING max_version,
+       (SELECT record_reset_generation::text FROM connector_instances WHERE connector_instance_id = $2) AS reset_generation`,
     [connectorId, connectorInstanceId, stream, count]
   );
   const allocated = result.rows[0]?.max_version;
   if (allocated === null) {
     throw new Error("Postgres version allocation returned no version");
   }
-  return Number(allocated);
+  return { resetGeneration: String(result.rows[0]?.reset_generation ?? "0"), version: Number(allocated) };
 }
 
 async function repairPostgresIdenticalIngest({
@@ -2163,14 +2188,6 @@ async function prunePostgresRecordChanges({
     bytes: Number(pruned.rows[0]?.bytes || 0),
     rows: Number(pruned.rows[0]?.count || 0),
   };
-}
-
-async function resolvePostgresIngestManifestStream(
-  connectorId: string,
-  stream: string,
-  attemptStreamFacts: ManifestStream | null
-): Promise<ManifestStream | null> {
-  return attemptStreamFacts ?? (await getCachedPostgresManifestStream(connectorId, stream));
 }
 
 async function writePostgresIngestMutation({
@@ -2381,11 +2398,8 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   // uses. Falls back to the legacy data.id check when no primary_key is known.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
   const resolvedConnectorId = connectorId ?? "";
-  const identityManifestStream = await resolvePostgresIngestManifestStream(
-    resolvedConnectorId,
-    stream,
-    attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : null
-  );
+  const stored = attemptStreamFacts ? null : await getCachedPostgresDeclaration(resolvedConnectorId, stream);
+  const identityManifestStream = attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : stored?.stream;
   // A delete by stored id has only the key: there is no producer data to check,
   // and a record stored before the guard tightened must stay deletable.
   // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
@@ -2409,6 +2423,8 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
     : semanticTimeValue(data ?? null, manifestStream);
   return {
     appendOnly,
+    /** The stored declaration this was prepared under; absent when a device batch brought its own. */
+    declarationRevision: stored?.revision,
     effectiveEmittedAt,
     identityError,
     identityManifestStream,
@@ -2484,6 +2500,9 @@ export async function postgresIngestRecord(
             options.deviceReservation,
             options.deviceReservation.inputIndex
           );
+        }
+        if (options.provenance) {
+          await recordProvenancePostgres(scope, client, connectorInstanceId, options.provenance, [record]);
         }
         return value;
       };
@@ -2632,7 +2651,8 @@ export async function postgresIngestRecord(
       if (op === "delete" && !options.approvedDeletion) {
         await removeOutsideSyncPostgres(scope, client, requestedKey);
       }
-      const nextVersion = await allocateNextVersion(client, resolvedConnectorId, connectorInstanceId, stream);
+      const allocated = await allocateNextVersion(client, resolvedConnectorId, connectorInstanceId, stream);
+      const nextVersion = allocated.version;
       crashPoint("ingest:after-version-allocation");
       const currentRecordJsonBytes = current && !current.deleted ? Number(current.record_json_bytes || 0) : 0;
       const nextRecordJsonBytes = await writePostgresIngestMutation({
@@ -2717,6 +2737,7 @@ export async function postgresIngestRecord(
         op,
         retainedSizeDeltaApplied: true,
         selfHeal,
+        resetGeneration: allocated.resetGeneration,
         version: nextVersion,
       });
     },
@@ -2740,7 +2761,7 @@ export async function postgresIngestRecord(
     changed: true,
     ...(outcome.retainedSizeDelta ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
-    ...(outcome.version === undefined ? {} : { version: outcome.version }),
+    ...(outcome.version === undefined ? {} : { resetGeneration: outcome.resetGeneration, version: outcome.version }),
   };
   if (outcome.selfHeal) {
     result.self_healed = true;
@@ -2748,31 +2769,67 @@ export async function postgresIngestRecord(
   return result;
 }
 
-/** The most records of a device batch that are saved in one transaction, so another writer never waits for more. */
+/** The most records of a batch that are saved in one transaction, so another writer never waits for more. */
 export const POSTGRES_INGEST_GROUP_MAX = 100;
 /** Fewer records than this gain nothing from a group. */
 const INGEST_GROUP_MIN = 8;
 
-type PreparedIngest = Awaited<ReturnType<typeof preparePostgresIngest>>;
+type PreparedIngest = Awaited<ReturnType<typeof preparePostgresIngest>> & { sent: IngestRecord };
+
+/** The connector's declaration changed after the group was prepared. Nothing was saved; prepare it again. */
+export class DeclarationChangedError extends Error {
+  constructor() {
+    super("The connector's declaration changed while records were prepared");
+    this.name = "DeclarationChangedError";
+  }
+}
+
+/** Refuse a group that was prepared under a declaration that is no longer the stored one. One read for the group. */
+async function assertPostgresGroupDeclaration(
+  client: PgClient,
+  connectorId: string,
+  group: readonly PreparedIngest[]
+): Promise<void> {
+  const prepared = group.flatMap(({ declarationRevision }) => (declarationRevision === undefined ? [] : [declarationRevision]));
+  if (prepared.length === 0) {
+    return;
+  }
+  const { rows } = await client.query("SELECT xmin::text AS revision FROM connectors WHERE connector_id = $1", [
+    connectorId,
+  ]);
+  const current = (rows[0]?.revision as string | undefined) ?? null;
+  if (prepared.some((revision) => revision !== current)) {
+    invalidatePostgresRecordManifestCache(connectorId);
+    throw new DeclarationChangedError();
+  }
+}
 
 /**
  * The records from the start of `records` that one transaction can save together: upserts with a valid identity and
- * no key twice (a second write of a key must see the first). Empty when there are too few. Takes no lock.
+ * no key twice (a second write of a key must see the first). A record that cannot be prepared ends the group, so that
+ * it gives its own error when it is saved alone. Empty when there are too few. Takes no lock.
  */
-export async function postgresPrepareDeviceRecordGroup(
+export async function postgresPrepareRecordGroup(
   storageTarget: StorageTarget,
-  records: readonly IngestRecord[],
+  records: readonly (() => IngestRecord)[],
   options: IngestOptions
 ): Promise<PreparedIngest[]> {
-  if (getChangeHistoryLimit() > 0) {
+  if (getChangeHistoryLimit() > 0 || records.length < INGEST_GROUP_MIN) {
     return [];
   }
   const connectorId = resolveStorageConnectorId(storageTarget);
   const group: PreparedIngest[] = [];
   const keys = new Set<string>();
-  for (const record of records.slice(0, POSTGRES_INGEST_GROUP_MAX)) {
-    // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
-    const prepared = await preparePostgresIngest(connectorId, record, options);
+  for (const read of records.slice(0, POSTGRES_INGEST_GROUP_MAX)) {
+    let record: IngestRecord;
+    let prepared: PreparedIngest;
+    try {
+      record = read();
+      // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
+      prepared = { ...(await preparePostgresIngest(connectorId, record, options)), sent: record };
+    } catch {
+      break;
+    }
     const key = JSON.stringify([prepared.stream, prepared.recordKey]);
     if (
       prepared.op === "delete" ||
@@ -2792,13 +2849,13 @@ export async function postgresPrepareDeviceRecordGroup(
 /**
  * Save a prepared group in one transaction, with the results `postgresIngestRecord` gives when it takes the same
  * records one by one in the same order. Returns one outcome for each record. When it throws, nothing of the group
- * was saved, unless the commit itself was in doubt; the reservation's prefix then refuses a second save.
+ * was saved, unless the error says that the outcome of the commit is unknown (`ConnectorInstanceStalledError`).
  */
-export async function postgresIngestDeviceRecordGroup(
+export async function postgresIngestRecordGroup(
   scope: SystemScope,
   storageTarget: StorageTarget,
   group: readonly PreparedIngest[],
-  options: IngestOptions & { deviceReservation: DeviceReservation }
+  options: IngestOptions
 ): Promise<IngestOutcome[]> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
@@ -2808,13 +2865,25 @@ export async function postgresIngestDeviceRecordGroup(
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
       }
       await assertPostgresRunStillAdmitted(client, options.runId, connectorInstanceId);
+      await assertPostgresGroupDeclaration(client, connectorId ?? "", group);
       const results = await writePostgresIngestGroup(scope, client, connectorId, connectorInstanceId, group, options);
-      await advancePostgresDeviceIngestPrefix(
-        client,
-        options.deviceReservation,
-        options.deviceReservation.inputIndex,
-        group.length
-      );
+      if (options.deviceReservation) {
+        await advancePostgresDeviceIngestPrefix(
+          client,
+          options.deviceReservation,
+          options.deviceReservation.inputIndex,
+          group.length
+        );
+      }
+      if (options.provenance) {
+        await recordProvenancePostgres(
+          scope,
+          client,
+          connectorInstanceId,
+          options.provenance,
+          group.map((entry) => entry.sent)
+        );
+      }
       crashPoint("ingest:group-before-commit");
       return results;
     },
@@ -2826,7 +2895,13 @@ export async function postgresIngestDeviceRecordGroup(
   return outcomes;
 }
 
-/** What is stored for each key of the group, locked. A key with no row is not in the map. */
+/**
+ * What is stored for each key of the group, locked. A key with no row is not in the map.
+ *
+ * Each key is looked up by itself. As a plain join PostgreSQL chooses the plan from its statistics, and those lag
+ * behind in a new source: it then read every record of the source for each group. The lock inside the subquery keeps
+ * the lookup apart. The keys are sorted before the lookup, so that all writers lock records in one order.
+ */
 async function readPostgresIngestGroupState(
   client: PgClient,
   connectorInstanceId: string,
@@ -2847,10 +2922,14 @@ async function readPostgresIngestGroupState(
                WHERE d.connector_instance_id = r.connector_instance_id AND d.stream = r.stream
                  AND d.record_key = r.record_key
             ) AS deletion_asked
-       FROM unnest($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS sent(stream, record_key, record_json, position)
-       JOIN records r
-         ON r.connector_instance_id = $1 AND r.stream = sent.stream AND r.record_key = sent.record_key
-        FOR UPDATE OF r`,
+       FROM (SELECT * FROM unnest($2::text[], $3::text[], $4::text[])
+                    WITH ORDINALITY AS list(stream, record_key, record_json, position)
+              ORDER BY stream, record_key) AS sent
+      CROSS JOIN LATERAL (
+              SELECT * FROM records
+               WHERE connector_instance_id = $1 AND stream = sent.stream AND record_key = sent.record_key
+                 FOR UPDATE
+            ) AS r`,
     [
       connectorInstanceId,
       group.map((entry) => entry.stream),
@@ -2928,23 +3007,24 @@ async function writePostgresIngestGroup(
         changed: true,
         retainedSizeDeltaApplied: true,
         ...(live?.is_identical ? { self_healed: true } : {}),
-        version: written[index] as number,
+        resetGeneration: written.resetGeneration,
+        version: written.versions[index] as number,
       };
     }
   }
   return outcomes as IngestOutcome[];
 }
 
-/** Write one stream's records of a group and what goes with them. Returns the version of each. */
+/** Write one stream's records of a group and what goes with them. Returns the version of each, and the clear they come after. */
 async function writePostgresIngestGroupStream(
   client: PostgresTransactionClient,
   connectorId: string | null,
   connectorInstanceId: string,
   stream: string,
   writes: readonly { current: PgRow | null; entry: PreparedIngest }[]
-): Promise<number[]> {
-  const lastVersion = await allocateNextVersion(client, connectorId ?? "", connectorInstanceId, stream, writes.length);
-  const versions = writes.map((_, index) => lastVersion - writes.length + 1 + index);
+): Promise<{ resetGeneration: string; versions: number[] }> {
+  const last = await allocateNextVersion(client, connectorId ?? "", connectorInstanceId, stream, writes.length);
+  const versions = writes.map((_, index) => last.version - writes.length + 1 + index);
   const entries = writes.map((write) => write.entry);
   const { rows } = await client.query(
     `INSERT INTO records
@@ -3009,7 +3089,7 @@ async function writePostgresIngestGroupStream(
     recordHistoryJsonBytesDelta: nextBytes,
     stream,
   });
-  return versions;
+  return { resetGeneration: last.resetGeneration, versions };
 }
 
 /** The owner's delete of one record. A source's delete goes through `postgresIngestRecord` and erases nothing. */

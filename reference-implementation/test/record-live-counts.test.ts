@@ -395,6 +395,53 @@ test("PostgreSQL: every kind of write keeps seeded counts exact; a rolled-back w
   });
 });
 
+test("PostgreSQL: one statement over many records gives each source and stream its own sum", {
+  skip: PG_SKIP,
+}, async () => {
+  await withPostgres(async (databaseUrl) => {
+    await withClients(databaseUrl, 1, async ([client]) => {
+      assert.ok(client);
+      await seedPg(client, SOURCE);
+      await seedPg(client, OTHER);
+      const insert = (rows: string) => `INSERT INTO records
+        (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, version, deleted)
+        SELECT 'probe', source, stream, key, key, '{}'::jsonb, '${NOW}', 1, deleted FROM (VALUES ${rows}) AS r(source, stream, key, deleted)`;
+      const statements: Array<[string, string]> = [
+        [
+          "several sources, streams and a tombstone",
+          insert(`('${SOURCE}','a','1',FALSE), ('${SOURCE}','a','2',FALSE), ('${SOURCE}','b','1',FALSE),
+                  ('${OTHER}','a','1',FALSE), ('${OTHER}','a','2',TRUE)`),
+        ],
+        [
+          "an upsert that inserts, updates and revives",
+          `${insert(`('${SOURCE}','a','2',FALSE), ('${SOURCE}','a','3',FALSE), ('${OTHER}','a','2',FALSE)`)}
+           ON CONFLICT (connector_instance_id, stream, record_key) DO UPDATE SET deleted = EXCLUDED.deleted`,
+        ],
+        [
+          "moves in both directions",
+          `UPDATE records SET connector_instance_id = CASE connector_instance_id WHEN '${SOURCE}' THEN '${OTHER}' ELSE '${SOURCE}' END,
+             stream = stream || '-moved' WHERE stream = 'a'`,
+        ],
+        ["a tombstone beside a move", "UPDATE records SET deleted = (record_key = '1'), stream = 'c' WHERE stream LIKE 'a%'"],
+        ["a statement that matches nothing", "UPDATE records SET deleted = TRUE WHERE stream = 'absent'"],
+        ["a delete of live records and tombstones", "DELETE FROM records WHERE record_key IN ('1', '2')"],
+      ];
+      for (const [name, sql] of statements) {
+        // biome-ignore lint/performance/noAwaitInLoops: each write is checked before the next.
+        await client.query(sql);
+        await assertPostgresExact(client, name);
+      }
+      const before = await readPostgresRecordLiveCounts(SCOPE, client, SOURCE);
+      await client.query("BEGIN");
+      await client.query(insert(`('${SOURCE}','a','8',FALSE), ('${SOURCE}','a','9',FALSE)`));
+      await client.query("DELETE FROM records");
+      await client.query("ROLLBACK");
+      assert.deepEqual(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), before);
+      await assertPostgresExact(client, "a rolled-back transaction");
+    });
+  });
+});
+
 test("PostgreSQL: a seed never waits for a writer in flight, and counts its write once", {
   skip: PG_SKIP,
 }, async () => {
@@ -541,7 +588,7 @@ test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every s
         "an unchanged install keeps seeds"
       );
 
-      await client.query("DROP TRIGGER pdpp_record_live_counts ON records");
+      await client.query("DROP TRIGGER pdpp_record_live_counts_insert ON records");
       await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen"]);
       await installPostgresRecordLiveCounts(SCOPE, client);
       assert.equal(
@@ -551,20 +598,20 @@ test("PostgreSQL: TRUNCATE or missing, disabled or changed triggers drop every s
       );
 
       await seedPg(client, SOURCE);
-      await client.query("ALTER TABLE records DISABLE TRIGGER pdpp_record_live_counts");
+      await client.query("ALTER TABLE records DISABLE TRIGGER pdpp_record_live_counts_insert");
       await pgRun(client, "INSERT_LIVE", [SOURCE, "messages", "unseen-disabled"]);
       await installPostgresRecordLiveCounts(SCOPE, client);
       assert.equal(await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null, "a disabled trigger drops seeds");
       // The old catalog predicate accepted this trigger because name,
       // enablement and referenced function all match the current install.
       await seedPg(client, SOURCE);
-      await client.query(`DROP TRIGGER pdpp_record_live_counts ON records;
-        CREATE TRIGGER pdpp_record_live_counts AFTER INSERT OR DELETE ON records
-        FOR EACH ROW EXECUTE FUNCTION pdpp_record_live_count_row()`);
+      await client.query(`DROP TRIGGER pdpp_record_live_counts_update ON records;
+        CREATE TRIGGER pdpp_record_live_counts_update AFTER DELETE ON records
+        REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_row()`);
       await installPostgresRecordLiveCounts(SCOPE, client);
       assert.equal(
         await readPostgresRecordLiveCounts(SCOPE, client, SOURCE), null,
-        "a stale trigger missing UPDATE support is repaired and invalidates the seed"
+        "a stale trigger that does not run on UPDATE is repaired and invalidates the seed"
       );
 
       await seedPg(client, SOURCE);
