@@ -298,11 +298,11 @@ const SANCTIONED_GENERIC_DATA_READ_CALL_SITES: ReadonlySet<string> = new Set([
   // 43 bytes that matches a second pattern is returned. Nothing is parsed, so
   // it cannot carry connector or provider identity.
   'reference-implementation/server/this-computer-question.ts::questionFromThisComputer::file.readFile("utf8")',
-  // SQLite file checks: readSync compares the 16-byte SQLite header or
-  // streams the file into a SHA-256 digest. The bytes never reach a parser,
+  // SQLite file checks: readSync compares the header of a SQLite file or of
+  // its -journal file, or streams the file into a SHA-256 digest. The bytes never reach a parser,
   // so they cannot carry connector or provider identity.
   'reference-implementation/scripts/migrate-storage/sqlite-source.ts::hasPlaintextSqliteHeader::readSync(descriptor, header, 0, header.length, 0)',
-  'reference-implementation/server/sqlite-encryption.ts::hasPlaintextSqliteHeader::readSync(descriptor, header, 0, header.length, 0)',
+  'reference-implementation/server/sqlite-encryption.ts::readBytes::readSync(descriptor, bytes, 0, length, position)',
   'reference-implementation/server/sqlite-encryption.ts::digestFile::readSync(descriptor, buffer, 0, buffer.length, null)',
   // readManifestJson(path) in polyfill-manifest-reconcile.ts: both call sites
   // pass join(<manifest-dir>, entryName), where the dir is

@@ -327,3 +327,48 @@ test("the run history in memory keeps only the newest entries for each source", 
 
   assert.deepEqual(subject.getHistory(), recorded.slice(-SOURCE_HISTORY_ROWS));
 });
+
+test("a run that ended after another scheduler took over counts once, whether the stored history has it or not", async (t) => {
+  const startedAt = new Date(Date.now() - 2 * MINUTE).toISOString();
+  const ended = {
+    attempt: 0,
+    completedAt: new Date(Date.now() - MINUTE).toISOString(),
+    connectorId: schedule.connectorId,
+    connectorInstanceId: schedule.connectorInstanceId,
+    recordsEmitted: 0,
+    runId: "run-of-the-scheduler-before",
+    source: { id: schedule.connectorId, kind: "connector" },
+    startedAt,
+    status: "failed",
+    terminalReason: "connector_reported_failed",
+  };
+  for (const stored of [[], [ended]]) {
+    const clock = fakeClock();
+    let read = false;
+    const subject = scheduler({
+      clearInterval: clock.clearInterval,
+      now: clock.now,
+      schedulerStore: store({
+        // The source ran a moment ago, so nothing starts here.
+        listLastRunTimes: async () => [{
+          connector_id: schedule.connectorId, connector_instance_id: schedule.connectorInstanceId,
+          last_run_time_ms: clock.now(), updated_at: new Date(clock.now()).toISOString(),
+        }],
+        listRunHistory: async () => {
+          read = true;
+          return stored as unknown as Awaited<ReturnType<SchedulerStore["listRunHistory"]>>;
+        },
+      }),
+      setInterval: clock.setInterval,
+    });
+    t.after(() => subject.stop());
+    subject.start();
+    // biome-ignore lint/performance/noAwaitInLoops: one scheduler after the other
+    await clock.flush();
+    assert.ok(read);
+    assert.equal(subject.getHistory().length, stored.length);
+    subject.noteRunEnded({ ...ended, checkpointSummary: null, knownGaps: [] } as unknown as RunRecord);
+    subject.noteRunEnded({ ...ended, attempt: 1, checkpointSummary: null, knownGaps: [] } as unknown as RunRecord);
+    assert.deepEqual(subject.getHistory().map(({ attempt, runId }) => [runId, attempt]), [[ended.runId, 0], [ended.runId, 1]]);
+  }
+});

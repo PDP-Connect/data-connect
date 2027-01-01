@@ -61,8 +61,11 @@ jobs:
             pnpm-workspace.yaml
             reference-implementation/package.json
             reference-implementation/server/db.ts
+            reference-implementation/server/sqlite-driver.ts
             reference-implementation/server/sqlite-encryption.ts
+            reference-implementation/server/sqlite-functions.ts
             reference-implementation/test/sqlite-encryption-vector-matrix.test.mjs
+            reference-implementation/test/sqlite-encryption.test.ts
 
   verify:
     name: ${{ matrix.name }}
@@ -132,6 +135,10 @@ jobs:
             if (process.arch !== expectedArch) throw new Error(`expected ${expectedArch}, got ${process.arch}`);
             console.log(`${process.version} ${process.platform}/${process.arch}`);
           ' "$EXPECTED_NODE_PLATFORM" "$EXPECTED_NODE_ARCH"
+
+      # test/sqlite-encryption.test.ts loads the server's database module, which imports this package.
+      - name: Build the connector protocol package
+        run: pnpm --dir packages/connector-protocol run build
 
       - name: Run encrypted SQLite verification
         shell: bash

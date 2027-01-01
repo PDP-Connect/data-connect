@@ -768,6 +768,9 @@ interface LogicalPosition {
   cursor_value?: unknown;
   primary_key?: unknown[];
 }
+
+/** Where a read in turns goes on. Records stored long ago can be equal in date and primary key; the record key is not. */
+type TurnPosition = Required<LogicalPosition> & { record_key?: string };
 type PageOrder = "ASC" | "DESC";
 interface PaginationCursor {
   cursor_value?: unknown;
@@ -4669,10 +4672,11 @@ function sqliteRecordOrder(
     orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
     compare: compareBy(terms),
     compareSortValue: compareBy(sortValueTerms),
-    seek(position: LogicalPosition): { binds: BindValue[]; sql: string } {
+    seek(position: LogicalPosition, recordKey?: string): { binds: BindValue[]; sql: string } {
       const binds: BindValue[] = [];
-      const branches = terms.map((term, index) => {
-        const equal = terms.slice(0, index).map((prefix) => {
+      const seekTerms = recordKey === undefined ? terms : [...terms, { order, sql: "record_key", value: () => recordKey }];
+      const branches = seekTerms.map((term, index) => {
+        const equal = seekTerms.slice(0, index).map((prefix) => {
           binds.push(asSqliteBindValue(prefix.value(position)));
           return `${prefix.sql} IS ?`;
         });
@@ -4850,15 +4854,17 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
 /**
  * The passes over a long list that has an index on its date (sqlite-newest-indexes.ts): the dated records in the
  * index's order, then the undated ones, which come last in both directions. Same records and same order as the one pass
- * over the whole list; only the reading differs.
+ * over the whole list; only the reading differs. A read in turns also orders by the record key, and goes on after the key
+ * in `cursorPosition`.
  */
 function newestPasses(
-  sortAt: string, manifestStream: ManifestStream | null | undefined, cursorPosition: Required<LogicalPosition> | null, order: PageOrder
+  sortAt: string, manifestStream: ManifestStream | null | undefined, cursorPosition: TurnPosition | null, order: PageOrder,
+  inTurns: boolean
 ): SqlitePagePass[] {
   const ordering = sqliteRecordOrder(manifestStream, order, false, sortAt);
   const at = cursorPosition ? cursorSortKey(manifestStream, cursorPosition.cursor_value) : null;
-  const seek = cursorPosition ? ordering.seek(cursorPosition) : { binds: [], sql: "" };
-  const primaryKey = ordering.primaryKeyColumns.map((column) => `${column} ${order}`);
+  const seek = cursorPosition ? ordering.seek(cursorPosition, cursorPosition.record_key) : { binds: [], sql: "" };
+  const primaryKey = [...ordering.primaryKeyColumns, ...(inTurns ? ["record_key"] : [])].map((column) => `${column} ${order}`);
   const pass = (orderByParts: string[], seekSql: string, seekBinds: BindValue[]): SqlitePagePass => ({
     orderByParts,
     rowOf: (row, rawData) => ({
@@ -4975,9 +4981,9 @@ async function fetchVisibleRecordRowsPaginated(
   // read is bounded already.
   const inTurns = compiledFilters.length > 0 && !optionalRead;
   const ordering = browsePlacement ? null : sqliteRecordOrder(manifestStream, order, keyOrder);
-  const passesFrom = (from: Required<LogicalPosition> | null): SqlitePagePass[] => {
+  const passesFrom = (from: TurnPosition | null): SqlitePagePass[] => {
     if (!ordering) return placementPasses(from, order);
-    if (newest) return newestPasses(sortInstantSql(newest.list.field), manifestStream, from, order);
+    if (newest) return newestPasses(sortInstantSql(newest.list.field), manifestStream, from, order, inTurns);
     const seek = from ? ordering.seek(from) : { binds: [], sql: "" };
     return [{
       orderByParts: ordering.orderByParts,
@@ -5032,7 +5038,7 @@ async function fetchVisibleRecordRowsPaginated(
   let scanned = 0;
 
   /** Reads on from a position until the page is full, the list ends or the turn is over; then it gives the position. */
-  const readFrom = (passes: SqlitePagePass[], turn?: ReadTurn): Required<LogicalPosition> | null => {
+  const readFrom = (passes: SqlitePagePass[], turn?: ReadTurn): TurnPosition | null => {
     for (const pass of passes) {
       if (inTurns && pass.sortsAll) continue;
       const columns = pass.selectParts.join(", ");
@@ -5059,12 +5065,13 @@ async function fetchVisibleRecordRowsPaginated(
         checkRecordListDeadline(optionalRead?.deadline);
         scanned += 1;
         const rawData = parseStoredRecordData(row.record_json);
-        const shows = row.shown === undefined || row.shown === 1;
+        // A row without the mark that was asked for is not shown.
+        const shows = !shownParts.length || row.shown === 1;
         if (shows && (!compiledFilters.length || passesRequestFilters(rawData, compiledFilters))) {
           collected.push(pass.rowOf(row, rawData));
           if (collected.length > limit) return null;
         }
-        if (turn?.isOver()) return sqlPosition(pass.rowOf(row, rawData).sortPosition);
+        if (turn?.isOver()) return { ...sqlPosition(pass.rowOf(row, rawData).sortPosition), record_key: row.record_key };
       }
     }
     return null;

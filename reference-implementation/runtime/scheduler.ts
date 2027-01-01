@@ -551,6 +551,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     notifyRunComplete(record);
   }
 
+  function runIdentity(record: RunRecord): string {
+    return JSON.stringify([record.connectorInstanceId || record.connectorId, record.runId, Date.parse(record.startedAt), record.attempt]);
+  }
+
   // Memory holds as much of each source's history as a restart would load.
   function remember(record: RunRecord): void {
     const key = record.connectorInstanceId || record.connectorId;
@@ -579,7 +583,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (record.status === "skipped") {
       return;
     }
-    remember(record);
+    // The run is stored already, so the history this scheduler read at its start can hold it.
+    if (!runtime.history.some((known) => runIdentity(known) === runIdentity(record))) {
+      remember(record);
+    }
     const ended = Date.parse(record.completedAt);
     const times = record.recoveryOnly ? runtime.lastRecoveryTime : runtime.lastRunTime;
     times.set(record.connectorInstanceId || record.connectorId, Number.isNaN(ended) ? Date.now() : ended);
@@ -615,11 +622,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       Promise.resolve(schedulerStore.listRunHistory(SOURCE_HISTORY_ROWS, connectors.map(runtimeKey))),
       Promise.resolve(schedulerStore.listLastRunTimes()),
     ]);
-    const identity = (r: RunRecord) =>
-      JSON.stringify([r.connectorInstanceId || r.connectorId, r.runId, Date.parse(r.startedAt), r.attempt]);
     const recent = runtime.history.splice(0);
-    const recorded = new Set(recent.map(identity));
-    runtime.history.push(...history.map(fromStoredRunRecord).filter((record) => !recorded.has(identity(record))));
+    const recorded = new Set(recent.map(runIdentity));
+    runtime.history.push(...history.map(fromStoredRunRecord).filter((record) => !recorded.has(runIdentity(record))));
     for (const record of recent) {
       remember(record);
     }
