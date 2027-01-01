@@ -15,7 +15,7 @@ import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
+import { approvalConfirmation, approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, MORE_REQUESTS, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
@@ -453,7 +453,7 @@ export function ConnectView({
   } else if (!pending.length) {
     requestStatus = (
       <>
-        {withFile ? <p className="rr-g-second">Your browser opens. Choose what {inlineName} can read and press “{approvalLabels.allow}”.</p> : null}
+        {withFile ? <p className="rr-g-second">Your browser opens. Choose what {inlineName} can read, tick “{approvalConfirmation}”, then press “{approvalLabels.allow}”.</p> : null}
         <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
         <p className="rr-g-second">This page updates when {inlineName} asks.</p>
         <ProviderSignInHint />

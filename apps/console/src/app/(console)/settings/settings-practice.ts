@@ -224,7 +224,7 @@ export function buildSettingsPractice(
 	};
 	const expect =
 		name === "password" || name === "desktop-fresh"
-			? /An app may ask for this password/
+			? /Your browser asks for this password/
 			: name === "turning-on"
 				? /Opening the address/
 				: name === "lost-address"

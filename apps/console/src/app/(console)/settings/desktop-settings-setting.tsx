@@ -258,7 +258,7 @@ export function DesktopSettingsSetting({
             </Caption>
             <Caption className="text-muted-foreground">
               Start with the window hidden at startup. DataConnect keeps
-              running in the tray; open it from there. Off by default.
+              running in the menu bar or tray; open it from there. Off by default.
             </Caption>
           </span>
         </label>
@@ -283,9 +283,9 @@ export function DesktopSettingsSetting({
               Keep running when the window is closed
             </Caption>
             <Caption className="text-muted-foreground">
-              Closing the window hides it to the tray instead of quitting.
+              Closing the window hides it to the menu bar or tray instead of quitting.
               DataConnect and its data sources stay active; quit
-              from the tray menu to stop them. On by default.
+              from that icon’s menu to stop them. On by default.
             </Caption>
           </span>
         </label>

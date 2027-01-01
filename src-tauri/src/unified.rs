@@ -6136,7 +6136,11 @@ fn notify_close_to_tray_once(window: &tauri::WebviewWindow) {
                 .notification()
                 .builder()
                 .title("DataConnect")
-                .body("DataConnect keeps running in the tray. Reopen it anytime from the tray icon, or quit from there.")
+                .body(if cfg!(target_os = "macos") {
+                    "DataConnect keeps running. Click its icon in the Dock or the menu bar to open it again. To stop it, choose Quit from the menu bar icon."
+                } else {
+                    "DataConnect keeps running in the tray. Reopen it anytime from the tray icon, or quit from there."
+                })
                 .show()
             {
                 log::warn!("Failed to show close-to-tray notice: {error}");

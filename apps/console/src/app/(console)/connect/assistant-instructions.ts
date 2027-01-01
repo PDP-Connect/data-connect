@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalLabels } from "@pdpp/display";
+import { approvalConfirmation, approvalLabels } from "@pdpp/display";
 import { chatGptMark, claudeCodeMark, claudeMark } from "./assistant-icons.ts";
 
 interface AssistantPresentation {
@@ -46,7 +46,7 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     steps: [
       "Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”.",
       "Type a name. Under “Connection”, keep “Server URL” and paste the address above. Leave “Authentication” on “OAuth”. Tick “I understand and want to continue”, then choose “Create as a plugin”. This can take up to a minute.",
-      `ChatGPT then shows “Continue to” and the name you typed. Press it. DataConnect opens in your browser: sign in if it asks, choose what ChatGPT may read, then press “${approvalLabels.allow}”.`,
+      `ChatGPT then shows “Continue to” and the name you typed. Press it. DataConnect opens in your browser: sign in if it asks, choose what ChatGPT may read, tick “${approvalConfirmation}”, then press “${approvalLabels.allow}”.`,
       "In a new chat, use @ to choose it.",
     ],
     note: "If your ChatGPT does not show these names, see ChatGPT’s help.",
@@ -77,8 +77,8 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     steps: [
       "Open “Customize”, then “Connectors”. Press “Add”, then “Add custom connector”.",
       "Paste the address above and press “Continue”. Check the name and the sign-in choice, then press “Add”.",
-      `Press “Connect”. DataConnect opens in your browser: sign in if it asks, choose what Claude may read, then press “${approvalLabels.allow}”.`,
-      "In a chat, press “+”, then “Connectors”, to turn it on.",
+      `Press “Connect”. DataConnect opens in your browser: sign in if it asks, choose what Claude may read, tick “${approvalConfirmation}”, then press “${approvalLabels.allow}”.`,
+      "In a chat, press “+”, then “Connectors”, to turn it on. In the Claude app on your phone, sign in with the same account to use it there.",
     ],
   },
   {
@@ -103,7 +103,7 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     help: "https://learn.chatgpt.com/docs/extend/mcp?surface=cli",
     steps: [
       "Run the command below in your terminal.",
-      `Then run “codex mcp login ${ASSISTANT_SERVER_NAME}”. DataConnect opens in your browser: sign in if it asks, choose what Codex may read, then press “${approvalLabels.allow}”.`,
+      `Then run “codex mcp login ${ASSISTANT_SERVER_NAME}”. DataConnect opens in your browser: sign in if it asks, choose what Codex may read, tick “${approvalConfirmation}”, then press “${approvalLabels.allow}”.`,
     ],
   },
   {

@@ -35,7 +35,7 @@ test("failed password read can be retried and the native window keeps the Connec
     const retry = [...container.querySelectorAll("button")].find(button => button.textContent === "Check again")!;
     await act(async () => { retry.click(); });
     assert.doesNotMatch(container.innerHTML, /aria-label="Command"/);
-    assert.ok((container.textContent ?? "").includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."));
+    assert.ok((container.textContent ?? "").includes("Your browser asks for this password when you connect an app, and so does your phone. Keep it where you can find it. With remote access on, anyone with your address can reach the sign-in page, so choose one that is hard to guess."));
     const setPassword = [...container.querySelectorAll("button")].find(button => button.textContent === "Choose a password")!;
     await act(async () => { setPassword.click(); });
     assert.equal(openedAt, "/connect-an-app?app=claude-code#connect-password-set");
@@ -97,7 +97,7 @@ test("the Connect password step names the sign-out only when another browser or 
       await act(async () => { root.render(<Screen />); });
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       const text = container.textContent ?? "";
-      assert.ok(text.includes("An app may ask for this password when you sign in."), others);
+      assert.ok(text.includes("Your browser asks for this password when you connect an app"), others);
       assert.equal(text.includes(sentence), shown, `${others}: ${text}`);
       assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Choose a password"), others);
       assert.ok(asked.includes("/api/other-sign-ins"), "the page asks, and asks once the password is known to be missing");

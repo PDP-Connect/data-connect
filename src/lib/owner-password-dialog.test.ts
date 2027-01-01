@@ -47,7 +47,7 @@ describe("the owner password window", () => {
   });
 
   it("says one thing, wherever the window is opened from", () => {
-    const said = "An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess.";
+    const said = "Your browser asks for this password when you connect an app, and so does your phone. Keep it where you can find it. With remote access on, anyone with your address can reach the sign-in page, so choose one that is hard to guess.";
     document.body.innerHTML = body;
     mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
     expect(document.getElementById("password-explanation")?.textContent?.replace(/\s+/g, " ").trim()).toBe(said);
@@ -72,7 +72,7 @@ describe("the owner password window", () => {
       const line = document.getElementById("password-effect")!;
       expect(line.hidden, search).toBe(!shown);
       if (shown) expect(line.textContent?.trim(), search).toBe(effect);
-      expect(document.getElementById("password-explanation")?.textContent, search).toContain("An app may ask for this password when you sign in.");
+      expect(document.getElementById("password-explanation")?.textContent, search).toContain("Your browser asks for this password when you connect an app");
     }
   });
 

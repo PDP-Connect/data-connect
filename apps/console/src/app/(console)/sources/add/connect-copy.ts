@@ -58,7 +58,10 @@ export const gettingReadyCopy = {
 
 export const signInCopy = {
   lead: (name: string) =>
-    `If ${name} asks you to sign in or enter a code, do it in the browser.`,
+    `Press the button. ${name}’s own sign-in page opens here, inside DataConnect. Sign in there, not in another browser.`,
+  /** The step before already took the sign-in details, so the service's page needs the person only now and then. */
+  leadAfterPassword: (name: string) =>
+    `Press the button. If ${name} asks you to sign in or enter a code, its page opens here, inside DataConnect.`,
   storage: (name: string, home: DataHome) =>
     `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
   signInStep: (name: string) => `Sign in to ${name}`,

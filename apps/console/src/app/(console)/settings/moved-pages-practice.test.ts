@@ -51,7 +51,7 @@ for (const demo of settingsPracticeNames) {
     else if (demo.startsWith("server")) assert.match(text, /Server setup guide/);
     else assert.match(text, /Off|On|Turn on|Turning on|Needs you|did not turn on|Choose a password|Sign in|ngrok|Down|couldn.t confirm|Opening the address|Checked this computer/);
     if (demo === "off" || demo === "choose") assert.ok([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Turn on")));
-    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /An app may ask for this password/); }
+    if (demo === "desktop-fresh") { assert.doesNotMatch(text, /Step 1/); assert.match(text, /Your browser asks for this password/); }
     if (demo === "on-private") { assert.match(text, /Works on devices in your Tailscale network/); assert.doesNotMatch(text, /Next: connect ChatGPT/); }
     if (demo.startsWith("on-")) {
       assert.equal(container.querySelector("[aria-label='Choose a way']"), null, "a way that is on never opens on the chooser");
