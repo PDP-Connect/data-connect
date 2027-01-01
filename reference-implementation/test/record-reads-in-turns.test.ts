@@ -14,7 +14,7 @@ import { request } from "node:http";
 import test, { type TestContext } from "node:test";
 import { Client } from "pg";
 import { markResourceAppRead, withResourceRequest } from "../server/app-read-scope.ts";
-import { closeDb, getDb, initDb } from "../server/db.ts";
+import { __setSqlitePrepareObserverForTest, closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { __setReadTurnMsForTest } from "../server/read-turns.ts";
 import { systemScope } from "../server/person-scope.ts";
@@ -469,3 +469,63 @@ for (const indexed of [false, true]) {
     });
   });
 }
+
+function preparedStatements(t: TestContext): string[] {
+  const seen: string[] = [];
+  __setSqlitePrepareObserverForTest((sql) => seen.push(sql));
+  t.after(() => __setSqlitePrepareObserverForTest(null));
+  return seen;
+}
+
+test("SQLite: a filtered list shows no record when the mark for a grant's time range is missing", async (t) => {
+  turnsOf(t, 0);
+  const grant = { time_constraint: { field: "at", since: "2026-01-03T00:00:00Z", until: "2026-01-09T00:00:00Z" } };
+  await sqlite.with(async () => {
+    fillLists();
+    indexTheDatedList();
+    const search = () => list("dated", grant, { filter: { amount: { gte: "0" } } });
+    const seen = preparedStatements(t);
+    assert.ok((await search()).data.length > 0);
+    const marked = seen.filter((sql) => sql.includes(" AS shown"));
+    assert.ok(marked.length > 0, "the list asks for the mark");
+    for (const sql of marked) {
+      // The server keeps its statements, so the next search reads through this one.
+      const statement = getDb().prepare(sql) as unknown as { iterate: (...values: unknown[]) => Iterable<object> };
+      const iterate = statement.iterate.bind(statement);
+      statement.iterate = function* (...values) {
+        for (const row of iterate(...values)) yield { ...row, shown: undefined };
+      };
+    }
+    assert.deepEqual((await search()).data, []);
+  });
+});
+
+test("SQLite: a filtered list has every old record of one date that has no value in its primary key", async (t) => {
+  turnsOf(t, 0);
+  await sqlite.with(async () => {
+    fillLists();
+    // A save refuses such a record today. Older versions stored it.
+    const insert = getDb().prepare(SQLITE_INSERT.replace("'entries'", "'dated'"));
+    for (const key of ["old1", "old2", "old3"]) {
+      insert.run(CONNECTOR, INSTANCE, key, JSON.stringify({ amount: 50, at: "2026-01-05T00:00:00.000Z", id: null, kind: key }), 0);
+    }
+    indexTheDatedList();
+    const seen = preparedStatements(t);
+    for (const order of ["asc", "desc"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: One list after the other.
+      const page = await list("dated", {}, { count: "exact", filter: { amount: { gte: "50" } }, limit: 10, order });
+      const kinds = page.data.map(({ data }) => (data as unknown as { kind: string }).kind).sort();
+      assert.deepEqual(kinds, ["old1", "old2", "old3"], order);
+      assert.equal(page.meta?.count?.value, 3);
+    }
+    const dated = seen.filter((sql) => /INDEXED BY idx_records_newest_[^]*ORDER BY pdpp_sort_instant/u.test(sql));
+    assert.ok(dated.length >= 4, "the first turn and the later ones, in both directions");
+    for (const sql of dated) {
+      const values = Array.from(sql.matchAll(/\?/gu), () => 1);
+      const steps = getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values) as { detail: string }[];
+      const plan = steps.map((step) => step.detail).join("\n");
+      assert.match(plan, /USING INDEX idx_records_newest_\w+ \(<expr>[<>]\?/u);
+      assert.match(plan, /TEMP B-TREE FOR LAST (TERM|\d+ TERMS) OF ORDER BY/u, "only records of one instant are sorted");
+    }
+  });
+});

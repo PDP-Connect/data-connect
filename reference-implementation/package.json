@@ -82,7 +82,7 @@
     "test:mcp-audience-migration": "node --import tsx --test test/mcp-existing-client-audience-migration.test.ts",
     "refresh:hosted-ui-tokens": "node scripts/generate-hosted-ui-tokens.ts",
     "refresh:mcp-existing-client-contract": "node --import tsx scripts/generate-mcp-existing-client-contract.ts && prettier --write test/fixtures/mcp-existing-client-contract.json",
-    "test:sqlite-encryption-matrix": "node --test test/sqlite-encryption-vector-matrix.test.mjs",
+    "test:sqlite-encryption-matrix": "node --import tsx --test test/sqlite-encryption-vector-matrix.test.mjs test/sqlite-encryption.test.ts",
     "test:live-cdp": "PDPP_TEST_LIVE_CDP=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --test test/run-interaction-stream-cdp-live.test.ts",
     "test:live-neko": "PDPP_TEST_LIVE_NEKO=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --test --import tsx test/run-interaction-stream-neko-live.test.ts",
     "test:manual-upload-no-whole-file-read": "PDPP_TEST_REQUIRE_GC=1 node --import tsx ../scripts/test-scratch/run-command.ts -- node --experimental-test-module-mocks --expose-gc --test --import tsx test/manual-upload-whatsapp-no-whole-file-read.test.ts",
