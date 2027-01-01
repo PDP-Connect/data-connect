@@ -887,7 +887,7 @@ test("a connection lost while the files are saved is tried again, with the scree
   await act(async () => {
     container.querySelector("form")?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
   });
-  for (let turn = 0; turn < 100 && runs === 0; turn++) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  for (let turn = 0; turn < 1000 && runs === 0; turn++) await act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 1)); });
   assert.deepEqual(held, [1, 1]);
   assert.equal(runs, 1);
   assert.doesNotMatch(container.textContent, /The upload stopped/);
