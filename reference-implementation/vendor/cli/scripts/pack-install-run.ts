@@ -338,7 +338,7 @@ try {
   const previousDataDir = process.env.PDPP_DATA_DIR;
   process.env.PDPP_DATA_DIR = join(tempRoot, "fixture-server-data");
   let cleanFailure = false;
-  const { fixtureServer, asUrl, rsUrl } = await startPortPair({
+  const { fixtureServer, asUrl } = await startPortPair({
     allocate: loopbackPort,
     cleanupConfirmed: async (error: unknown) => cleanFailure && await awaitStartCleanup(error, 30_000),
     start: async ({ asPort, rsPort }: { asPort: number; rsPort: number }) => {
@@ -381,7 +381,7 @@ try {
           }),
         trustedMetadataHosts: "127.0.0.1",
       })) as unknown as FixtureServer;
-      return { fixtureServer, asUrl, rsUrl };
+      return { fixtureServer, asUrl };
     },
   });
   try {
