@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import pg from "pg";
 import { registerConnector } from "../server/auth.ts";
+import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
@@ -19,6 +20,7 @@ import {
   __setIndexPublishPhaseHookForTest,
   deleteAllRecords,
   drainConnectorInstanceIndexWorkForTests,
+  ingestRecord,
   ingestRecords,
 } from "../server/records.ts";
 import { systemScope } from "../server/person-scope.ts";
@@ -90,6 +92,7 @@ async function onEachStore(t: TestContext, run: (store: Store) => Promise<void>,
     await countsMatch(store);
   };
   const clearHooks = () => {
+    __setCrashPointHookForTest(null);
     __setAdmissionPreCheckPhaseHookForTest(null);
     __setIndexPublishPhaseHookForTest(null);
   };
@@ -404,6 +407,80 @@ for (const { before, name, save } of CHANGES_DURING_A_SAVE) {
     }, name.includes("one by one") || name.includes("full group") ? "postgres" : undefined);
   });
 }
+
+const removeNotes = (declaration: Declaration) => {
+  declaration.streams = declaration.streams.filter(({ name }) => name !== "notes");
+};
+const contents = (store: Store) =>
+  store.rows("SELECT record_key, record_json, version, deleted FROM records WHERE connector_instance_id = $1 ORDER BY version", [SOURCE]);
+
+// A webhook saves one record with `ingestRecord` and does not demand that the stream is declared.
+for (const { before, name, save } of [
+  { before: (known: Input[]) => known.slice(0, 1), name: "a webhook's record", save: 1 },
+  ...CHANGES_DURING_A_SAVE,
+]) {
+  test(`a first copy stays when its stream is removed during a save that does not demand the stream: ${name}`, async (t) => {
+    await onEachStore(t, async (store) => {
+      await changeDeclaration(store, notesAre({ semantics: "append_only" }));
+      const first = notes(10, "known");
+      await ingestRecords(TARGET, first, undefined, ADMITTED);
+      const stored = await contents(store);
+      const batch = before(first.map((record) => note(String(record.key), "changed")));
+      beforeSave(save, () => changeDeclaration(store, removeNotes)); // This process still has the stream in its cache.
+      if (name.startsWith("a webhook")) {
+        await assert.rejects(ingestRecord(TARGET, batch[0] as Input, ADMITTED), { code: "connector_declaration_changed" });
+      } else {
+        const outcomes = await ingestRecords(TARGET, batch, undefined, ADMITTED);
+        for (const outcome of outcomes.slice(name.includes("full group") ? 100 : 0)) {
+          assert.deepEqual([refused(outcome)?.code, refused(outcome)?.retryable], ["connector_declaration_changed", true]);
+        }
+      }
+      assert.deepEqual((await contents(store)).slice(0, 10), stored);
+    }, "postgres");
+  });
+}
+
+/** Change the declaration once, when a save on SQLite has prepared its record and does not have the write lock yet. */
+function beforeTheWriteLock(change: (declaration: Declaration) => void): void {
+  __setCrashPointHookForTest((point) => {
+    if (point !== "ingest:before-write-transaction") {
+      return;
+    }
+    __setCrashPointHookForTest(null);
+    const row = getDb().prepare("SELECT manifest FROM connectors WHERE connector_id = ?").get(CONNECTOR_ID) as { manifest: string };
+    const declaration = JSON.parse(row.manifest) as Declaration;
+    change(declaration);
+    getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(JSON.stringify(declaration), CONNECTOR_ID);
+  });
+}
+
+test("SQLite: a declaration that changes after a record was prepared and before the write lock is seen", async (t) => {
+  await onEachStore(t, async (store) => {
+    await ingestRecord(TARGET, note("a"), ADMITTED);
+    const stored = await contents(store);
+    const [row] = await store.rows("SELECT manifest FROM connectors WHERE connector_id = $1", [CONNECTOR_ID]);
+    const changed = { code: "connector_declaration_changed" };
+    const reset = () => store.rows("UPDATE connectors SET manifest = $2 WHERE connector_id = $1", [CONNECTOR_ID, row?.manifest]);
+
+    beforeTheWriteLock(notesAre({ semantics: "append_only" }));
+    assert.deepEqual(await ingestRecord(TARGET, note("a", "changed"), ADMITTED), { accepted: true, changed: false, conflict: true });
+    await reset();
+
+    beforeTheWriteLock(removeNotes);
+    await assert.rejects(ingestRecord(TARGET, note("a", "changed"), ADMITTED), changed);
+    await reset();
+
+    // A device upload brings the facts it read before its reservation, so preparing again cannot help it.
+    const attemptContext = { declarationRevision: String(row?.manifest), streams: { notes: { appendOnly: false, primaryKey: ["id"] } } };
+    for (const change of [notesAre({ semantics: "append_only" }), removeNotes]) {
+      beforeTheWriteLock(change);
+      // biome-ignore lint/performance/noAwaitInLoops: each change starts from the first declaration.
+      await assert.rejects(ingestRecord(TARGET, note("a", "changed"), { ...ADMITTED, attemptContext }), changed);
+      await reset();
+    }
+    assert.deepEqual(await contents(store), stored);
+  }, "sqlite");
+});
 
 test("a record that only the new declaration allows is saved, also alone", async (t) => {
   await onEachStore(t, async (store) => {

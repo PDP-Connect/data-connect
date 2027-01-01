@@ -4442,7 +4442,7 @@ function getCimdStore() {
 const postgresConnectorCatalogStore: ConnectorCatalogStore = {
   getManifestById: (connectorId) =>
     pgOne(
-      `SELECT manifest::text AS manifest
+      `SELECT manifest::text AS manifest, xmin::text AS revision
        FROM connectors
        WHERE connector_id = $1`,
       [connectorId]
@@ -8567,6 +8567,19 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
     return null;
   }
   return readManifestRow(row, connectorId);
+}
+
+/**
+ * The manifest and the mark of the version it was read from, out of one row. A save compares the mark with the stored
+ * row: xmin on PostgreSQL, the text itself on SQLite. Null when no row has exactly this id.
+ */
+export async function getConnectorDeclaration(
+  connectorId: string
+): Promise<{ manifest: DbRow | null; revision: string | null }> {
+  const row = await getConnectorCatalogStore().getManifestById(connectorId);
+  return row
+    ? { manifest: readManifestRow(row, connectorId), revision: String(row.revision ?? row.manifest) }
+    : { manifest: await getConnectorManifest(connectorId), revision: null };
 }
 
 /** The last manifest that was read for each connector, with the exact text it was read from. */

@@ -580,8 +580,10 @@ export interface MountRefDeviceExportersContext {
   // connector. Used to derive the enrolled source kind from the manifest
   // bindings. Async to match the host's `getConnectorManifest`.
   getConnectorManifest: (connectorId: string) => Promise<SourceKindManifestLike | null> | SourceKindManifestLike | null;
-  /** A mark of the stored declaration that differs after every change of it. */
-  getConnectorDeclarationRevision: (connectorId: string) => Promise<string | null>;
+  /** The manifest and the mark of the stored version it was read from, out of one row. */
+  getConnectorDeclaration: (
+    connectorId: string
+  ) => Promise<{ manifest: SourceKindManifestLike | null; revision: string | null }>;
   getExpectedArtifactDigest?: (connectorId: string) => string | null;
   getRegisteredCollectionProfileRelease?: (
     connectorId: string,
@@ -1502,19 +1504,17 @@ function hasRecordIdentity(record: NormalizedDeviceRecord, streams: DeviceAttemp
 }
 
 /**
- * Pure except for the read of the manifest and its revision: check every record's stream and reduce the
+ * Pure except for the one read of the declaration: check every record's stream and reduce the
  * manifest to the exact facts the durable and index seams require.  This is
  * deliberately performed before `ensureProcessingBatch`; malformed new input
  * therefore cannot leave a resumable reservation behind.
  */
 export async function compileDeviceAttemptContext(
-  ctx: Pick<MountRefDeviceExportersContext, "getConnectorDeclarationRevision" | "getConnectorManifest" | "getSemanticCapabilityIdentity" | "isDeviceSemanticAttemptSupported">,
+  ctx: Pick<MountRefDeviceExportersContext, "getConnectorDeclaration" | "getSemanticCapabilityIdentity" | "isDeviceSemanticAttemptSupported">,
   connectorId: string,
   records: unknown[]
 ): Promise<DeviceAttemptContext> {
-  // Read before the facts: if the declaration changes between the two reads, the first save refuses the attempt.
-  const declarationRevision = await ctx.getConnectorDeclarationRevision(connectorId);
-  const manifest = await ctx.getConnectorManifest(connectorId);
+  const { manifest, revision: declarationRevision } = await ctx.getConnectorDeclaration(connectorId);
   const rawManifest = manifest as (Record<string, unknown> & { streams?: unknown }) | null;
   const rawStreams = rawManifest && Array.isArray(rawManifest.streams) ? rawManifest.streams : null;
   if (!(rawManifest && rawStreams)) {

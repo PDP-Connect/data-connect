@@ -125,7 +125,6 @@ import {
   postgresReadFanInRecordsPage,
   withOneMoreAttempt,
   postgresReadShowsChange,
-  readPostgresDeclarationRevision,
   readPostgresRecordResetGeneration,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
@@ -360,6 +359,11 @@ interface RecordIngestOptions {
    * again, in its transaction. Left out by callers that store records without a declaration.
    */
   requireDeclaredStream?: boolean;
+  /**
+   * Streams that an attempt of this call was prepared for as declared. If a later attempt finds such a stream gone, the
+   * save is refused: it never goes on under the rules for a stream without a declaration.
+   */
+  streamsSeenDeclared?: Set<string>;
   /** The artifact the records came from. Saved with each accepted record, in the same transaction. */
   provenance?: RecordProvenance;
   /** See `RecordIngestOutcome.resetGeneration`; search entries are published only under it. */
@@ -2344,6 +2348,7 @@ async function ingestRecordsWithinCoordinator(
     ...(requireDeclaredStream ? { requireDeclaredStream } : {}),
     ...(provenance ? { provenance } : {}),
     ...(runId ? { runId } : {}),
+    streamsSeenDeclared: new Set(),
   };
   // Computed once per batch, not per record: the storage backend cannot
   // change mid-batch, and this decides whether the explicit yield below
@@ -2502,11 +2507,12 @@ function ingestRecordWithinCoordinator(
   record: RecordEnvelope,
   options: RecordIngestOptions
 ): Promise<RecordIngestOutcome> {
+  const saveOptions = { ...options, streamsSeenDeclared: options.streamsSeenDeclared ?? new Set<string>() };
   if (isPostgresStorageBackend()) {
-    return ingestPostgresRecord(storageTarget, record, options);
+    return ingestPostgresRecord(storageTarget, record, saveOptions);
   }
 
-  return ingestSqliteRecord(storageTarget, record, options);
+  return withOneMoreAttempt(() => ingestSqliteRecord(storageTarget, record, saveOptions));
 }
 
 function toPostgresRecordInput(record: RecordEnvelope): {
@@ -2576,6 +2582,7 @@ function toPostgresIngestOptions(options: RecordIngestOptions) {
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
     ...(options.requireDeclaredStream ? { requireDeclaredStream: true } : {}),
     ...(options.runId ? { runId: options.runId } : {}),
+    ...(options.streamsSeenDeclared ? { streamsSeenDeclared: options.streamsSeenDeclared } : {}),
   };
 }
 
@@ -2809,20 +2816,21 @@ async function ingestSqliteRecord(
   let appendOnly: boolean;
   let consentTimeField: string | null | undefined;
   let primaryKey: unknown;
-  // No `await` from here to the end of the write, so the declaration cannot change in between.
+  let streamIsMissing = false;
+  // Another process can change the declaration until the write transaction has the lock, so it is compared in there.
+  let declarationRevision: string | null | undefined;
   if (options.attemptContext) {
-    const { declarationRevision } = options.attemptContext;
-    if (declarationRevision !== undefined && declarationRevision !== storedSqliteDeclaration(connectorId)) {
-      throw new DeclarationChangedError();
-    }
+    ({ declarationRevision } = options.attemptContext);
     primaryKey = attemptStreamFacts?.primaryKey ?? [];
     appendOnly = attemptStreamFacts?.appendOnly === true;
     consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
-    const declared = getDeclaredStream(connectorId, stream);
-    if (options.requireDeclaredStream && !declared) {
-      throw new DeclarationChangedError();
+    declarationRevision = storedSqliteDeclaration(connectorId);
+    const declared = declaredStreamIn(declarationRevision, stream);
+    if (declared) {
+      options.streamsSeenDeclared?.add(stream);
     }
+    streamIsMissing = !declared && Boolean(options.requireDeclaredStream || options.streamsSeenDeclared?.has(stream));
     primaryKey = normalizePrimaryKey(declared?.primary_key);
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;
@@ -2852,6 +2860,12 @@ async function ingestSqliteRecord(
     assertSqliteRunStillAdmitted(options.runId, connectorInstanceId);
     if (options.requireConnectionAdmission) {
       assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
+    }
+    if (
+      streamIsMissing ||
+      (declarationRevision !== undefined && declarationRevision !== storedSqliteDeclaration(connectorId))
+    ) {
+      throw new DeclarationChangedError();
     }
     const finishDurableOutcome = (value: DurableIngestOutcome): DurableIngestOutcome => {
       if (options.deviceReservation) {
@@ -10552,21 +10566,21 @@ function storedSqliteDeclaration(connectorId: string): string | null {
   return getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId])?.manifest ?? null;
 }
 
-/** See DeviceAttemptContext.declarationRevision. SQLite has no mark of a row's version; there it is the stored text. */
-export async function getConnectorDeclarationRevision(connectorId: string): Promise<string | null> {
-  return isPostgresStorageBackend()
-    ? await readPostgresDeclarationRevision({ query: postgresQuery }, connectorId)
-    : storedSqliteDeclaration(connectorId);
-}
-
 // The stream as the connector's manifest declares it, or null when the manifest or the stream is unavailable. One read
 // gives a write its identity rule and its append-only rule. Without a declared primary key, assertRecordIdentity falls
 // back to `data.id`; both stores share that guard.
-function getDeclaredStream(
-  connectorId: string,
-  streamName: string
-): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
-  const stored = storedSqliteDeclaration(connectorId);
+function getDeclaredStream(connectorId: string, streamName: string): DeclaredStream | null {
+  return declaredStreamIn(storedSqliteDeclaration(connectorId), streamName);
+}
+
+interface DeclaredStream {
+  consent_time_field?: string;
+  primary_key?: unknown;
+  schema?: { properties?: object };
+  semantics?: unknown;
+}
+
+function declaredStreamIn(stored: string | null, streamName: string): DeclaredStream | null {
   if (!stored) {
     return null;
   }

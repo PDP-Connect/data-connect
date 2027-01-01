@@ -2536,6 +2536,8 @@ async function assertM2GenerationFinal(
     m1Fingerprint = null,
   }: AssertM2GenerationFinalArgs
 ): Promise<void> {
+  // An upload is answered before its search entries are written.
+  await within(waitForDeferredIndexWorkToDrain(), "deferred device index work to finish");
   const outcome = await assertOutcomeIdentity(driver, device, request);
   assert.equal(outcome.status, "accepted");
   assert.equal(outcome.http_status, 201);
@@ -2801,6 +2803,11 @@ async function runManifestRegistrationOracle(driver: Driver): Promise<void> {
   assert.equal(await driver.changes(midDevice.connector_instance_id, "manifest-mid-prefix"), 1);
   assert.equal(await driver.changes(midDevice.connector_instance_id, "manifest-mid-suffix"), 0, "nothing more is saved under M1");
   assert.deepEqual(notificationVersions(midNotifications), [1]);
+  assert.deepEqual(
+    await driver.lexical(midDevice.connector_instance_id, "manifest-mid-prefix"),
+    [{ field: "role", text: "user" }],
+    "the registration of M2 makes the saved record searchable, also if the device never sends the rest"
+  );
   assert.equal((await driver.ingest(midDevice, midRequest)).status, 201);
   await assertM2GenerationFinal(driver, {
     device: midDevice,
