@@ -102,7 +102,7 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const reads: string[] = [];
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
-      getConnectionUploadSummary: async (id: string) => ({ saved: id === "cin_imported", canAddFolder: id === "cin_imported" }),
+      getConnectionUploadSummary: async (id: string) => ({ saved: id === "cin_imported", canAddFolder: id === "cin_imported", folderNext: id === "cin_reading" }),
       getConnectionSetupStatus: async (id: string) => { reads.push(id); return { credential: { present: id === "cin_saved" } }; },
       getStaticSecretSetupIfAny: async (connectorId: string) => ({ ...(connectorId === "extra" && { file_upload: { description: "Optional. Older records.", folder_selection: true, acquisition_methods: [] } }), credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
     },
@@ -119,5 +119,9 @@ test("only a source whose capture is an extra is read for it, and it says whethe
     label: "Backup", reason: "Older records.", saved: true,
     folder: { label: "Add the folder that goes with this file", unfinished: null },
   });
-  assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_imported"]);
+  // While the file is still being read, the folder is already linked, as the next part.
+  assert.deepEqual((await loadOptionalExtra(optional, "extra", "cin_reading"))?.folder, {
+    label: "Add the folder that goes with this file", unfinished: null, next: true,
+  });
+  assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_imported", "cin_reading"]);
 });

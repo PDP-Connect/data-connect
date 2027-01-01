@@ -30,7 +30,7 @@ const setup: NonNullable<StaticSecretSetup["file_upload"]> = {
 };
 
 async function mount(askNameFor?: string, own: Partial<typeof setup> = {}, options: {
-  connectionId?: string; fields?: readonly CredentialFieldSpec[]; firstStepIntro?: React.ReactNode; fromComputerLink?: boolean;
+  connectionId?: string; fields?: readonly CredentialFieldSpec[]; firstStepIntro?: React.ReactNode; fromComputerLink?: boolean; linkedFromSource?: boolean;
 } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ConnectionFileUploadForm } = await import("./connection-file-upload-form.tsx");
@@ -39,7 +39,7 @@ async function mount(askNameFor?: string, own: Partial<typeof setup> = {}, optio
   const root = createRoot(container);
   await act(async () => root.render(
     <ConnectionFileUploadForm allowSkip askNameFor={askNameFor} connectionId={options.connectionId} connectorId="invented"
-      fields={options.fields ?? []} firstStepIntro={options.firstStepIntro} fromComputerLink={options.fromComputerLink ?? false} initialStep={readImportStep(new URL(dom.window.location.href).searchParams.get("import_step") ?? undefined)}
+      fields={options.fields ?? []} firstStepIntro={options.firstStepIntro} fromComputerLink={options.fromComputerLink ?? false} linkedFromSource={options.linkedFromSource ?? false} initialStep={readImportStep(new URL(dom.window.location.href).searchParams.get("import_step") ?? undefined)}
       setup={{ ...setup, ...own }} skip={() => undefined} skipDraft={() => undefined} sourceName="Invented" />,
   ));
   return { container, close: () => act(async () => { root.unmount(); container.remove(); }) };
@@ -105,7 +105,7 @@ test("a new import offers the file first even when its source accepts a folder",
 });
 
 const field: CredentialFieldSpec = {
-  autocomplete: null, helpText: "Save the recovery value.", label: "Recovery value", name: "recovery",
+  autocomplete: null, helpText: "Open the source.\nSave the recovery value.", label: "Recovery value", name: "recovery",
   placeholder: null, required: true, secret: true, type: "password",
 };
 const inventedMethods = {
@@ -192,6 +192,74 @@ test("guidance and file selection resume after reload without persisting the rec
   assert.equal(mounted.container.querySelector<HTMLInputElement>("#upload-detail-recovery")?.value, "");
   assert.doesNotMatch(dom.window.location.href + JSON.stringify(dom.window.sessionStorage) + JSON.stringify(dom.window.localStorage),
     new RegExp(secret));
+});
+
+test("a value whose words are one line is asked for with the file, after the steps that explain it", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=key");
+  const short = { ...field, helpText: "The value you saved." };
+  const { container, close } = await mount(undefined, inventedMethods, { fields: [short] });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(container.textContent, /Step 1.*Prepare the archive/);
+  assert.equal(container.querySelector("#upload-detail-recovery"), null);
+  await click(container, "Next");
+  assert.match(container.textContent, /Step 2.*Backup file.*The value you saved\..*Stored encrypted/);
+  assert.doesNotMatch(container.textContent, /Enter your/);
+  await chooseFile(container, new File(["backup"], "backup.db"));
+  assert.equal(button(container, "Import").disabled, true);
+  await input(container, "upload-detail-recovery", "private");
+  assert.equal(button(container, "Import").disabled, false);
+});
+
+test("choosing the file says what it is called and offers the steps again", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=file");
+  const { container, close } = await mount(undefined, { ...inventedMethods, help_text: "It is in the exports folder." });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(container.textContent, /It is in the exports folder\.The file is named backup\.db\./);
+  assert.match(container.textContent, /See the steps again.*Open the source\.Save the archive\./);
+});
+
+test("a file name the connector already gives is not said twice", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=file");
+  const { container, close } = await mount(undefined, { help_text: "Choose backup.db in the exports folder." });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.doesNotMatch(container.textContent, /The file is named|See the steps again/);
+});
+
+test("while the file is read the page says that the folder comes next and where to find it", async (t) => {
+  const reading = { id: "file", state: "ready", run_id: "reading", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ upload: reading, current: null, earlier: [], stored_bytes: 1, status: "draft" }));
+  // A source whose page has no link to the folder step is not said to have one.
+  for (const [folder_selection, linkedFromSource] of [[true, true], [true, false], [false, true]] as const) {
+    dom.window.history.replaceState(null, "", "/?connection_id=invented-source");
+    const { container, close } = await mount(undefined, { ...inventedMethods, folder_selection }, { connectionId: "invented-source", linkedFromSource });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.match(container.textContent, /Adding your data…You can close this page\./);
+    assert.equal(/Next: Add attachments.*when this part is done\./.test(container.textContent), folder_selection);
+    assert.equal(/You find it under Data sources > Invented\./.test(container.textContent), folder_selection && linkedFromSource);
+    assert.equal(Boolean(container.querySelector('a[href="/data-sources/invented-source"]')), folder_selection && linkedFromSource);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
+});
+
+test("while data is added the page counts what has arrived, and shows no count it cannot stand behind", async (t) => {
+  const reading = { id: "file", state: "ready", run_id: "reading", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
+  const batch = (records_accepted: number) => ({ event_type: "run.batch_ingested", stream_id: "notes", data: { records_accepted } });
+  let truncated = false;
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => String(url).startsWith("/_ref/runs/reading/timeline")
+    ? Response.json({ data: [batch(1200), batch(34)], truncated })
+    : Response.json({ upload: reading, current: null, earlier: [], stored_bytes: 1, status: "draft" }));
+  for (const cut of [false, true]) {
+    truncated = cut;
+    dom.window.history.replaceState(null, "", "/?connection_id=invented-source");
+    const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.match(container.textContent, /Adding your data…/);
+    assert.equal(container.textContent.includes("1,234 records added so far."), !cut);
+    assert.doesNotMatch(container.textContent, /minutes?|remaining|left/i);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
 });
 
 const accepted = {
@@ -766,7 +834,8 @@ test("reloading a saved upload with a run claim follows that run without startin
   t.after(close);
   assert.match(container.textContent, /Adding your data/);
   assert.equal(container.querySelector("button"), null);
-  assert.deepEqual(requests, ["GET"]);
+  // The saved files, and the run's count of what has arrived. Neither starts anything.
+  assert.deepEqual(requests, ["GET", "GET"]);
 });
 
 test("Import now remains available after a different sync held the source", async (t) => {

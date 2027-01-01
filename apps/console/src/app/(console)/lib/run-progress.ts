@@ -106,3 +106,23 @@ export function runProgressSentence({ count, total, minutesLeft }: RunProgress, 
   const done = `${formatCount(count, language)} of ${formatCount(total, language)}`;
   return minutesLeft === null ? `${done}.` : `${done}, ${timeLeft(minutesLeft, language)}.`;
 }
+
+/** What storage has accepted so far. Only a complete timeline counts; a cut-off one would understate. */
+export function getArrivedSoFar(events: readonly SpineEvent[], complete: boolean): { count: number; kind: string }[] | null {
+  if (!complete) {
+    return null;
+  }
+  const byStream = new Map<string, number>();
+  for (const event of events) {
+    if (event.event_type !== "run.batch_ingested") {
+      continue;
+    }
+    const count = event.data.records_accepted ?? event.data.records_flushed;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || !event.stream_id) {
+      return null;
+    }
+    byStream.set(event.stream_id, (byStream.get(event.stream_id) ?? 0) + count);
+  }
+  const kinds = [...byStream].filter(([, count]) => count > 0).map(([kind, count]) => ({ count, kind }));
+  return kinds.length ? kinds : null;
+}

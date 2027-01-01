@@ -335,6 +335,12 @@ export function acceptedFilesLine(extensions: readonly string[], names: readonly
   return `Accepted: ${accepted || "the file the data source exports"}${size}.`;
 }
 
+/** What the link to a source's folder step says under its name. */
+export function folderLinkWords(folder: { next?: boolean; unfinished: { received: number; total: number } | null }): string | undefined {
+  if (folder.unfinished) return `Unfinished upload: ${formatBytes(folder.unfinished.received)} of ${formatBytes(folder.unfinished.total)} saved`;
+  return folder.next ? "Next, when this part is done." : undefined;
+}
+
 // Upload limits match the file manager's binary count (1,024 per unit). Saying "up to 8 GB" instead of
 // "8.6 GB" never promises a file the server refuses, such as one Windows shows as 8.3 GB.
 export function formatBytes(bytes: number): string {

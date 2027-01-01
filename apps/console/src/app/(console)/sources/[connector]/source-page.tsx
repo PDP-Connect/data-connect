@@ -1,5 +1,5 @@
 import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { formatBytes } from "../add/connect-copy.ts";
+import { folderLinkWords } from "../add/connect-copy.ts";
 import { NEEDS_YOU, recordsKept } from "@pdpp/display/standing-words";
 import { isActiveOrRawRunStatus, isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus, isWaitingForPersonRunStatus } from "@pdpp/display/run-status";
 import { selectNewestRecords } from "./newest-records.ts";
@@ -1134,9 +1134,7 @@ export function ConnectorPageView({
           {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
-        {addImportFolder ? <Row href={addImportFolder.href} name={addImportFolder.label} second={addImportFolder.unfinished
-          ? "Unfinished upload: " + formatBytes(addImportFolder.unfinished.received) + " of " + formatBytes(addImportFolder.unfinished.total) + " saved"
-          : undefined} /> : null}
+        {addImportFolder ? <Row href={addImportFolder.href} name={addImportFolder.label} second={folderLinkWords(addImportFolder)} /> : null}
         {offerExtraEarly && extraLink ? <Row href={extraLink.href} label="add-extra" name={extraLink.words} second={extraLink.second} /> : null}
       </SourceRecords> : null}
       {neverConnected ? null : newestRecordsSlot ?? <NewestRecords connectionId={connectionId} failed={model.newestRecordsFailed} language={language} now={renderedAt.getTime()} records={model.newestRecords} saysNone={noRecordsAnywhere} zone={zone} />}
