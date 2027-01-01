@@ -51,6 +51,7 @@ import {
 import { postgresPersonConnectionFilter, requireSystemScope, type StorageScope, type SystemScope, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
+  isPostgresReadIndexValid,
   isPostgresStorageBackend,
   postgresQuery,
   postgresQueryWithoutJit,
@@ -1876,7 +1877,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       const person = scope.kind === "system" ? null : postgresPersonConnectionFilter(scope, 3, "input.connector_instance_id");
       const rows: HistoryImportRunRecord[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
-        // One index probe per connection, using the matching latest or inserted index.
+        // With equality, PostgreSQL can drop the leading sort key and scan the global
+        // primary key backwards for each connection. A single-value range keeps the
+        // source first in the index order, even when its last run is far back.
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
         const result = await postgresQueryWithoutJit(
           `SELECT history.*
@@ -1896,8 +1899,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                     ) AS known_gaps,
                     COALESCE(completed_at, started_at) AS ordered_at, id
              FROM run_history
-             WHERE connector_instance_id = input.connector_instance_id AND status <> 'skipped'
-             ORDER BY ${order === "stored" ? "" : "COALESCE(completed_at, started_at) DESC, "}id DESC
+             WHERE connector_instance_id BETWEEN input.connector_instance_id AND input.connector_instance_id
+               AND status <> 'skipped'
+             ORDER BY connector_instance_id, ${order === "stored" ? "" : "COALESCE(completed_at, started_at) DESC, "}id DESC
              LIMIT $2
            ) AS history
            WHERE ${person?.sql ?? "TRUE"}
@@ -1976,38 +1980,39 @@ export function createPostgresSchedulerStore(): SchedulerStore {
         return rows.sort(byEnd).map(rowToRunHistoryRecord);
       }
       const boundedLimit = Math.max(1, Math.min(5000, Math.trunc(limit)));
+      // A global top N can only contain rows in their own source's top N.
+      // Step through the source keys in history itself: removed sources and
+      // sources without a schedule still count. Until the index is ready use
+      // one unrestricted window, never a scan of the whole table per source.
+      const indexed = await isPostgresReadIndexValid("idx_pg_run_history_instance_completed");
       const result = await postgresQuery(
-        `SELECT
-           id,
-           connector_instance_id,
-           connector_id,
-           source_json,
-           status,
-           records_emitted,
-           reported_records_emitted,
-           checkpoint_summary_json,
-           known_gaps_json,
-           connector_error_json,
-           run_id,
-           trace_id,
-           failure_reason,
-           terminal_reason,
-           started_at,
-           completed_at,
-           error,
-           attempt,
-           scheduler_managed
-         FROM (
-           SELECT *
-           FROM run_history
-           WHERE status <> 'running'
-             AND scheduler_managed
-             AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
-           ORDER BY completed_at DESC, id DESC
+        `WITH RECURSIVE sources(instance) AS (
+           (SELECT connector_instance_id FROM run_history WHERE $2::boolean ORDER BY connector_instance_id LIMIT 1)
+           UNION ALL
+           SELECT following.connector_instance_id
+           FROM sources CROSS JOIN LATERAL (
+             SELECT connector_instance_id FROM run_history
+             WHERE connector_instance_id > sources.instance ORDER BY connector_instance_id LIMIT 1
+           ) AS following
+         ), newest AS (
+           SELECT recent.*
+           FROM (SELECT instance FROM sources UNION ALL SELECT NULL::text WHERE NOT $2) AS scope
+           CROSS JOIN LATERAL (
+             SELECT * FROM run_history
+             WHERE (NOT $2 OR connector_instance_id = scope.instance)
+               AND status <> 'running'
+               AND scheduler_managed
+               AND (facts_json -> 'recovery_only') IS DISTINCT FROM 'true'::jsonb
+             ORDER BY completed_at DESC, id DESC
+             LIMIT $1
+           ) AS recent
+           ORDER BY recent.completed_at DESC, recent.id DESC
            LIMIT $1
-         ) rows
+         )
+         SELECT ${SCHEDULER_RUN_HISTORY_COLUMNS}
+         FROM newest
          ORDER BY completed_at ASC, id ASC`,
-        [boundedLimit]
+        [boundedLimit, indexed]
       );
       return (result.rows as SchedulerRunHistoryRow[]).map(rowToRunHistoryRecord);
     },
