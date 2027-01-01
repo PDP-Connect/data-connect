@@ -579,6 +579,14 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
       </section>
     );
   } else if (ready && !replacing) {
+    // The folder can be added once the file is read. Said now, for the person who leaves the page before that.
+    const next = setup.folder_selection && ready.run_id && !containsFolder(ready) ? (
+      <section aria-label="Next part" className="rr-g-stack">
+        <h2 className="font-medium">Next: {folderLabel}</h2>
+        <p>You can do that when this part is done. You find it under Data sources &gt; {source}.</p>
+        <div><a className={buttonClass({ tone: "outlined" })} href={sourceHref}>Open {source}</a></div>
+      </section>
+    ) : null;
     return (
       <section aria-live="polite" className="rr-g-stack">
         {ready.waiting_for_sign_in && ready.run_id ? (
@@ -591,7 +599,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
           <>
             <p>{containsFolder(ready) ? fileUploadCopy.uploaded : "Adding your data…"}</p>
             <p>{ready.checking_for_sign_in !== false ? "Keep this page open for a moment. " + source + " may need your sign-in."
-              : containsFolder(ready) ? "You can close this page. DataConnect is adding them now." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
+              : containsFolder(ready) ? "You can close this page. DataConnect is adding them now."
+              : next ? "You can close this page." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
           </>
         ) : (
           <>
@@ -602,6 +611,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             {!transfer.paused && ready.id !== current?.id ? <div><Button onClick={() => setConfirmDelete(true)} tone="link">Delete this upload</Button></div> : null}
           </>
         )}
+        {next}
       </section>
     );
   } else if (computerStep && transfer.connection) {

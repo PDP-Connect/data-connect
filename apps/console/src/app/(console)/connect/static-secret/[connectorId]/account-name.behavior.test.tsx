@@ -225,6 +225,21 @@ test("a file name the connector already gives is not said twice", async (t) => {
   assert.doesNotMatch(container.textContent, /The file is named|See the steps again/);
 });
 
+test("while the file is read the page says that the folder comes next and where to find it", async (t) => {
+  const reading = { id: "file", state: "ready", run_id: "reading", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ upload: reading, current: null, earlier: [], stored_bytes: 1, status: "draft" }));
+  for (const [folder_selection, shown] of [[true, true], [false, false]] as const) {
+    dom.window.history.replaceState(null, "", "/?connection_id=invented-source");
+    const { container, close } = await mount(undefined, { ...inventedMethods, folder_selection }, { connectionId: "invented-source" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.match(container.textContent, /Adding your data…You can close this page\./);
+    assert.equal(/Next: Add attachments.*when this part is done.*Data sources > Invented/.test(container.textContent), shown);
+    assert.equal(Boolean(container.querySelector('a[href="/data-sources/invented-source"]')), shown);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
+});
+
 const accepted = {
   id: "primary", state: "opened", run_id: "accepted", files: [], primary_name: "backup.db", finished_at: 100, saved_at: 100,
   records_copied: 1,
