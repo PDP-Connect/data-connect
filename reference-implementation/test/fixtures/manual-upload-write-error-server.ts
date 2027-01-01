@@ -53,11 +53,10 @@ test.mock.method(realFs, "createWriteStream", () => {
       if (!errored && written >= BYTES_BEFORE_ERROR) {
         errored = true;
         const err = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-        // Emitting asynchronously (not throwing synchronously from
-        // write()) matches how a real disk-full condition surfaces --
-        // the kernel/libuv layer reports it back to the stream via its
-        // own 'error' event, not a synchronous throw from write().
-        process.nextTick(() => stream.emit("error", err));
+        // Reporting through the callback, asynchronously, matches how a real
+        // disk-full condition surfaces: the stream emits 'error' and is
+        // destroyed, so it never drains again.
+        process.nextTick(() => callback(err));
         return;
       }
       callback();
