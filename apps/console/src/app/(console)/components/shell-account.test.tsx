@@ -455,6 +455,31 @@ test("confirmed browser sign-out clears the ownerless Explore key and lets Home 
   assert.equal(browser.localStorage.getItem("unrelated"), "preference");
 });
 
+test("every sign-out gives other open windows a new signal, also without crypto.randomUUID", async t => {
+  // An own property hides the method.
+  Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined });
+  t.after(() => Reflect.deleteProperty(crypto, "randomUUID"));
+  const browser = mount(async input => String(input).endsWith("/owner/logout")
+    ? new Response(null, { status: 204 })
+    : Response.json(mayaAnswer));
+  await flush();
+  const signals: (string | null)[] = [];
+  for (let signOut = 0; signOut < 2; signOut += 1) {
+    const form = host?.querySelector("form");
+    assert.ok(form);
+    act(() => form.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+    signals.push(browser.localStorage.getItem("pdpp.owner.signOut"));
+    act(() => root?.unmount());
+    root = createRoot(host as HTMLDivElement);
+    draw({ kind: "signed", preferencesScope: "scope-maya" }, null);
+    await flush();
+  }
+  assert.ok(signals[0]);
+  // A browser tells other windows only when the stored value changes.
+  assert.notEqual(signals[1], signals[0]);
+});
+
 test("an unconfirmed sign-out retains the form and saved preferences without posting again", async () => {
   let accountReads = 0;
   let posts = 0;

@@ -16,6 +16,7 @@ import { Button, buttonClass } from "./button.tsx";
 import { FailureNotice } from "./failure-notice.tsx";
 import { PersonMark } from "./person-mark.tsx";
 import { useReadingPlace } from "./reading-place.ts";
+import { randomId } from "../lib/random-id.ts";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -513,7 +514,7 @@ function finishSignOut(confirmedPost: boolean) {
     const storage = window.localStorage;
     if (confirmedPost) clearLegacySavedViewsAfterSignOut(204, storage);
     storage.removeItem(SYNC_NOTIFICATION_OFFER_KEY);
-    storage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+    storage.setItem(SIGN_OUT_SIGNAL, randomId());
   } catch {
     // Storage can be unavailable. The session has already ended.
   }
