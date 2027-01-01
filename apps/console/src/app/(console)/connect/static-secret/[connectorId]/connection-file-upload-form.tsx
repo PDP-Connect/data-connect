@@ -603,7 +603,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             {transfer.addedSoFar ? <p role="status">{countWords(transfer.addedSoFar, { one: "record", other: "records" }, DEFAULT_LANGUAGE)} added so far.</p> : null}
             <p>{ready.checking_for_sign_in !== false ? "Keep this page open for a moment. " + source + " may need your sign-in."
               : containsFolder(ready) ? "You can close this page. DataConnect is adding them now."
-              : next && linkedFromSource ? "You can close this page." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
+              : next && linkedFromSource ? "You can close this page. DataConnect goes on without it." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
           </>
         ) : (
           <>
