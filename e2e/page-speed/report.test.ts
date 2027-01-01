@@ -36,3 +36,16 @@ test("both phases and both endpoints show their specific result and slowest stat
   assert.equal(checkExitCode(true, result.over), 1)
   assert.equal(checkExitCode(true, []), 0)
 })
+
+test("the trace counts executions once and separates overlapping SQL from gaps", async () => {
+  const { statementTrace } = await import("./trace.ts")
+  const from = Date.parse("2026-01-01T00:00:00Z")
+  const trace = statementTrace([
+    "2026-01-01 00:00:00.003 UTC [3] LOG:  duration: 1.000 ms  bind <unnamed>: SELECT 1",
+    "2026-01-01 00:00:00.010 UTC [3] LOG:  duration: 7.000 ms  execute <unnamed>: SELECT 1",
+    "2026-01-01 00:00:00.011 UTC [4] LOG:  duration: 6.000 ms  statement: SELECT 1",
+    "2026-01-01 00:00:00.017 UTC [3] LOG:  duration: 2.000 ms  statement: SELECT 2",
+  ].join("\n"), from, from + 20)
+  assert.deepEqual([trace.statements, trace.sqlMs, trace.busyMs, trace.gapsMs, trace.beforeMs, trace.afterMs], [3, 16, 11, 4, 2, 3])
+  assert.deepEqual(trace.groups[0], { sql: "SELECT 1", calls: 2, ms: 13 })
+})

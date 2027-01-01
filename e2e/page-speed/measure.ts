@@ -30,6 +30,7 @@ import { mintOwnerToken } from "../scenes/world/owner-api.ts"
 import { addApps } from "./apps.ts"
 import { checkExitCode, median, reportTable } from "./report.ts"
 import { BASE_URL, RS_URL, signIn, startServer } from "./server.ts"
+import { statementTrace } from "./trace.ts"
 
 interface TimedPage {
   readonly name: string
@@ -60,6 +61,7 @@ const { values } = parseArgs({
     database: { type: "string" },
     out: { type: "string" },
     rounds: { default: "5", type: "string" },
+    trace: { type: "boolean" },
     work: { default: join(homedir(), ".tmp/page-speed/work"), type: "string" },
   },
 })
@@ -98,16 +100,30 @@ async function settled(checks: number): Promise<number> {
 
 interface View { readonly ms: number; readonly from: string; readonly to: string }
 
-async function view(context: BrowserContext, page: TimedPage): Promise<View> {
+async function view(context: BrowserContext, page: TimedPage, trace = false): Promise<View> {
   const tab = await context.newPage()
   try {
     const began = Date.now()
     await tab.goto(BASE_URL + page.path, { waitUntil: "commit" })
     await Promise.all(page.content.map(selector => tab.locator(selector).first().waitFor({ state: "visible", timeout: 90_000 })))
-    return { from: new Date(began).toISOString(), ms: Date.now() - began, to: new Date().toISOString() }
+    const ended = Date.now()
+    if (trace) {
+      const requests = await tab.evaluate(() => performance.getEntries()
+        .filter(entry => entry.entryType === "navigation" || entry.entryType === "resource")
+        .map(entry => entry as PerformanceResourceTiming)
+        .filter(entry => ["navigation", "fetch", "xmlhttprequest"].includes(entry.initiatorType))
+        .map(entry => ({ path: new URL(entry.name).pathname, start: entry.startTime, firstByte: entry.responseStart, end: entry.responseEnd })))
+      traces.push({ page: page.name, ms: ended - began, requests, ...traceWindow(began, ended) })
+    }
+    return { from: new Date(began).toISOString(), ms: ended - began, to: new Date(ended).toISOString() }
   } finally {
     await tab.close()
   }
+}
+
+const traces: unknown[] = []
+function traceWindow(from: number, to: number) {
+  return statementTrace(logWindow(new Date(from).toISOString(), new Date(to).toISOString()), from, to)
 }
 
 const answerBytes = new Map<string, number>()
@@ -124,13 +140,15 @@ async function answer(path: string, token: string): Promise<View> {
   return { from: new Date(began).toISOString(), ms: ended - began, to: new Date(ended).toISOString() }
 }
 
+const logWindow = (from: string, to: string): string => execFileSync("sh", ["-c", 'docker logs --since "$1" --until "$2" "$3" 2>&1', "sh", from, to, container], { encoding: "utf8", maxBuffer: 1 << 30 })
+
 interface Statement { readonly ms: number; readonly sql: string; readonly plan: string }
 
 /** The slowest statements of one kind that finished while a page was open. */
 function slowStatements(views: readonly View[]): Statement[] {
   const slowest = new Map<string, Statement>()
   for (const { from, to } of views) {
-    const log = execFileSync("sh", ["-c", 'docker logs --since "$1" --until "$2" "$3" 2>&1', "sh", from, to, container], { encoding: "utf8", maxBuffer: 1 << 30 })
+    const log = logWindow(from, to)
     for (const entry of log.split(/\n(?=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)/)) {
       const found = /duration: ([\d.]+) ms\s+plan:\s+Query Text: ([\s\S]*)/.exec(entry)
       if (!found) continue
@@ -162,7 +180,12 @@ try {
   for (let round = 0; round < rounds; round += 1) {
     const load = noteLoad()
     await restartPostgres()
-    const server = await startServer(database, work)
+    const target = new URL(database)
+    if (values.trace && round === rounds - 1) {
+      if (round === 0) throw new Error("Use at least two rounds so app setup is outside the trace")
+      target.searchParams.append("options", "-c log_min_duration_statement=0 -c log_parameter_max_length=0")
+    }
+    const server = await startServer(target.href, work)
     starts.push(server.startMs)
     try {
       const context = await browser.newContext({ viewport: { height: 900, width: 1280 } })
@@ -186,7 +209,12 @@ try {
           for (const timed of TIMED) {
             // The page before may have left work running on the server.
             await settled(2)
-            warm.get(nameOf(timed))?.push(await look(timed))
+            const trace = values.trace && again === 0
+            const seen = trace && typeof timed !== "string" ? await view(context, timed, true) : await look(timed)
+            if (trace && typeof timed === "string") {
+              traces.push({ page: timed, ms: seen.ms, ...traceWindow(Date.parse(seen.from), Date.parse(seen.to)) })
+            }
+            warm.get(nameOf(timed))?.push(seen)
           }
         }
       }
@@ -224,5 +252,5 @@ for (const row of report) {
     for (const each of statements) console.log(`\n${row.page}, ${kind}: ${Math.round(each.ms)} ms  ${each.sql.slice(0, 220)}`)
   }
 }
-if (values.out) writeFileSync(values.out, JSON.stringify({ answerBytes: Object.fromEntries(answerBytes), loads, over, report, starts }, null, 2))
+if (values.out) writeFileSync(values.out, JSON.stringify({ answerBytes: Object.fromEntries(answerBytes), loads, over, report, starts, ...(values.trace && { traces }) }, null, 2))
 process.exitCode = checkExitCode(values.check === true, over)

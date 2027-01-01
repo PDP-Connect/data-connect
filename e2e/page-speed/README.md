@@ -86,3 +86,15 @@ no statistics from `ANALYZE`, as on a real server: with them, SQLite sorts
 whole histories for one page of Explore. These are server response
 times, not rendered page timings; no browser or connector is launched. Grants have no
 synthetic grant history yet, so this read measures the empty-grant path.
+
+For a separate diagnostic run, add `--trace --rounds 2` to the measure command.
+The last round enables statement duration logging for the server connections.
+The report adds `traces` for the first warm lap, with completed browser requests
+and PostgreSQL statements that finished in each view. Use the default PostgreSQL
+UTC log prefix. Logging changes the timings, so compare normal runs without this flag.
+
+`sqlMs` adds PostgreSQL durations including parse and bind. `busyMs` counts
+overlapping intervals only once. The rest of the view falls before, between
+or after them (`beforeMs`, `gapsMs`, `afterMs`). These include network, server,
+browser and test waits. PostgreSQL timestamps have millisecond precision and
+can include background work. Use this only on the synthetic database.
