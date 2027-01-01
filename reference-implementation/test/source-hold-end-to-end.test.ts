@@ -138,6 +138,20 @@ test("a source that asked for an approval in another app and got no answer tells
   assert.equal(source.pushes(), 1);
 });
 
+test("a sync that got past the question and saved one of its streams puts the source back on its schedule", async (t) => {
+  const source = await install(t, "one-stream-fails", { 1: "ask-elsewhere-and-hang", 2: "extras-failed" }, undefined, { posture: "otp_likely" });
+  await source.resume();
+  await until("the open request", () => source.assistance() === 1);
+  source.endHung();
+  await until("the end of the sync", () => source.settledRuns() >= 1);
+  assert.equal((await source.schedule()).hold?.reason, "asked");
+  await source.sync();
+  await until("the sync the person started", () => source.settledRuns() === 2);
+  assert.deepEqual(source.runs(), ["failed", "failed"]);
+  assert.equal((await source.schedule()).hold ?? null, null);
+  await source.runsAfter(DAY);
+});
+
 for (const how of ["refused", "revoked"] as const) {
   test(`a saved key that is ${how} while nothing is syncing tells the person once, also after a restart`, async (t) => {
     const source = await install(t, `key-${how}`, {}, undefined, { savedKey: true });

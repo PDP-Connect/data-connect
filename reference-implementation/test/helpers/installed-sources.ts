@@ -123,6 +123,7 @@ export type Turn =
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
 	| "crash"
+	| "extras-failed"
 	| "sign-in-failed"
 	| "fail"
 	| "fail-stretch"
@@ -138,6 +139,7 @@ export type Turn =
 /**
  * Reads PER_RUN items from its saved position, newest first, saves the position, and says so when more is left.
  * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
+ * `extras-failed`: reads its part, and ends as failed because it could not read its other stream.
  * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
  * `fail`: reports a failure that trying again at once cannot help, so one sync is one failure.
  * `note-rest`: saves its place past the whole list and notes every item it did not open as a DETAIL_GAP; a later run opens
@@ -271,6 +273,11 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (turn === "slow-down") {
     send({ type: "SKIP_RESULT", stream: "extras", reason: "stand_in_rate_limited", message: "The source asked for a slower pace.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
+  }
+  if (turn === "extras-failed") {
+    send({ type: "SKIP_RESULT", stream: "extras", reason: "stream_collection_failed", message: "The other stream could not be read." });
+    send({ type: "DONE", status: "failed", records_emitted: read.length, error: { code: "stream_collection_failed", message: "One stream failed.", retryable: false } });
+    process.exit(1);
   }
   send({ type: "DONE", status: "succeeded", records_emitted: read.length });
   process.exit(0);

@@ -4162,6 +4162,14 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
   }
 
+  /** An answer now ends the run's wait for a person, also for what it asked before and got no answer to. */
+  function forgetUnansweredRequests(): void {
+    askedUnanswered = false;
+    for (let index = knownGaps.length - 1; index >= 0; index -= 1) {
+      if (knownGaps[index]?.kind === "interaction_required") knownGaps.splice(index, 1);
+    }
+  }
+
   // Only a gated action reaches the generic gap builder. An explicit unknown
   // prevents legacy message/code inference from authorizing connector advice.
   function buildKnownGapsForTerminal(
@@ -7320,6 +7328,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       interactionStream: string | null
     ): void {
       if (responseStatus === "success") {
+        forgetUnansweredRequests();
         return;
       }
       const interactionRecoveryHint =
@@ -7450,6 +7459,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
     async function handleAssistanceStatusMessage(msg: ConnectorMessage): Promise<void> {
       validateAssistanceStatusMessage(msg);
+      const ownerAction = openStructuredAssistance.get(msg.assistance_request_id as string)?.owner_action ?? "none";
       const closed = await closeStructuredAssistance(msg.assistance_request_id as string, msg.status as string, {
         ...(isNullish(msg.message) ? {} : { message: msg.message }),
       });
@@ -7460,6 +7470,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         throw new Error(
           `Connector emitted ASSISTANCE_STATUS for unknown assistance_request_id: ${msg.assistance_request_id}`
         );
+      }
+      if (ownerAction !== "none" && (msg.status === "resolved" || msg.status === "success")) {
+        forgetUnansweredRequests();
       }
       onProgress(msg);
     }

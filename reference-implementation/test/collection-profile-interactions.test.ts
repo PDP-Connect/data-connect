@@ -168,6 +168,64 @@ rl.on('line', (line) => {
     }
   });
 
+  for (const [what, answers, left] of [
+    ["answered at the second try leaves no open question", ["timeout", "success"], []],
+    ["answered and then asked again without an answer leaves that question open", ["success", "timeout"], ["interaction_timeout"]],
+  ] as const) {
+    test(`a sign-in ${what}, when the sync fails later for another reason`, async (t) => {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const { ownerToken, connectorId } = await setupConnector(server, server.asPort, HUMAN_INTERACTION_MANIFEST);
+      const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-test-int-second-try-"));
+      t.after(async () => {
+        rmSync(tmpDir, { force: true, recursive: true });
+        await closeServer(server);
+      });
+      const connectorPath = join(tmpDir, "connector.mjs");
+      writeFileSync(
+        connectorPath,
+        `
+import { createInterface } from 'readline';
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+let asked = 0;
+createInterface({ input: process.stdin }).on('line', () => {
+  asked += 1;
+  if (asked <= 2) {
+    send({ type: 'INTERACTION', request_id: 'sign_in_' + asked, kind: 'credentials', message: 'Sign in', timeout_seconds: 300 });
+  } else {
+    send({ type: 'DONE', status: 'failed', records_emitted: 0, error: { code: 'page_changed', message: 'The page changed.', retryable: false } });
+    process.exitCode = 1;
+    process.stdin.destroy();
+  }
+});
+`,
+        "utf-8"
+      );
+      const replies: string[] = [...answers];
+      const outcome: unknown = await runTestConnector({
+        collectionMode: "full_refresh",
+        connectorId,
+        connectorPath,
+        manifest: HUMAN_INTERACTION_MANIFEST,
+        onInteraction: async (message: unknown) => ({
+          request_id: (message as InteractionMessage).request_id,
+          status: replies.shift(),
+          type: "INTERACTION_RESPONSE",
+        }),
+        ownerToken,
+        persistState: true,
+        rsUrl: `http://localhost:${server.rsPort}`,
+        state: null,
+      }).catch(asRuntimeError);
+      const { body: timeline } = await fetchJson<TimelineBody>(
+        `http://localhost:${server.asPort}/_ref/runs/${encodeURIComponent(requireRunId(outcome as Parameters<typeof requireRunId>[0]))}/timeline`
+      );
+      const ended = timeline.data?.find((event) => event.event_type === "run.failed")?.data;
+      assert.ok(ended, "the sync failed");
+      const gaps = (ended.known_gaps ?? []) as { kind: string; reason: string }[];
+      assert.deepEqual(gaps.filter((gap) => gap.kind === "interaction_required").map((gap) => gap.reason), left);
+    });
+  }
+
   test("what the person typed is not kept when the connector repeats it", async (t) => {
     const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
     const { asPort, rsPort } = server;
