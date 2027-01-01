@@ -284,7 +284,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
   }
 
   // A phone that goes to sleep stops the upload, and a large folder takes longer than its screen stays on.
-  const working = checking || sending;
+  const working = checking || sending || saving;
   useEffect(() => (working ? keepScreenOn() : undefined), [working]);
 
   const uploadId = upload?.id;
@@ -441,6 +441,11 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
 
     if (pickedRoot && !original.some(entry => entry.path.startsWith(pickedRoot + "/"))) {
+      throw new UploadRequestError("upload_selection_changed", "Choose the same folder again to go on.");
+    }
+    // Another folder can have the same name. When not one remaining file is in it, nothing is left out for good.
+    const missing = [...omissions.values()].reduce((sum, indexes) => sum + indexes.length, 0);
+    if (missing >= FOLDER_READ_FAILURE_LIMIT && !files.some(Boolean)) {
       throw new UploadRequestError("upload_selection_changed", "Choose the same folder again to go on.");
     }
     for (const [page, indexes] of omissions) work = await omit(page, indexes);
@@ -601,7 +606,9 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         work.files.some((file) => file.archive || file.size > CONNECTION_UPLOAD_INLINE_DIGEST_BYTES));
       const url = `${path}/${encodeURIComponent(work.id)}/submit${defer ? "?defer=true" : ""}`;
       type Submission = { status: string; upload: Upload } | { pending: true };
-      const submitReceipt = () => post<Submission>(url, { fields: textFields }, abort.signal);
+      // The server can check or unpack for minutes. Asking twice is safe: it gives the same receipt again.
+      const sendReceipt = () => post<Submission>(url, { fields: textFields }, abort.signal);
+      const submitReceipt = () => continueAfterLostConnection({ send: sendReceipt, read: sendReceipt, signal: abort.signal });
       let result = await submitReceipt();
       for (let delay = 750; "pending" in result; delay = Math.min(delay * 2, 5000)) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, delay));

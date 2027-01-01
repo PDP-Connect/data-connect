@@ -14,6 +14,7 @@ export function oversizedFolderWords(count: number, maxFileBytes: number | null)
 }
 
 export const fileUploadCopy = {
+  addedSince: "Files you added to the folder since then aren’t part of this upload. Choose the folder again after the import to add them.",
   chooseFile: "Choose the file first.",
   emptyFolder: "There are no unchanged files left to add from this folder.",
   uploaded: "Your files are uploaded.",

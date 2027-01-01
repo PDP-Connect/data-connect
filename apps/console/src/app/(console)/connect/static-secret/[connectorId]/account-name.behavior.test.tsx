@@ -857,3 +857,85 @@ test("a phone with share failure can still copy the computer link", async (t) =>
   assert.equal(copied.length,1);
   assert.match(copied[0]!,/connection_id=invented-source&import_step=folder/);
 });
+
+test("a connection lost while the files are saved is tried again, with the screen kept on", async (t) => {
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((run: () => void) => realSetTimeout(run, 0)) as typeof setTimeout);
+  let locks = 0;
+  Object.defineProperty(dom.window.document, "visibilityState", { configurable: true, value: "visible" });
+  Object.defineProperty(globalThis.navigator, "wakeLock", { configurable: true, value: {
+    request: async () => { locks++; return { release: async () => { locks--; } }; },
+  } });
+  const sending = { ...accepted, state: "uploading", run_id: null, files: [{ path: "backup.db", size: 4, offset: 0, sha256: "any" }] };
+  const ready = { ...sending, state: "ready", files: [{ ...sending.files[0], offset: 4 }] };
+  const held: number[] = [];
+  let runs = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/submit")) {
+      held.push(locks);
+      if (held.length === 1) throw new TypeError("network connection was lost");
+      return Response.json({ upload: ready, status: "active" });
+    }
+    if (url.endsWith("/run")) { runs++; return Response.json({ run_id: "started" }); }
+    if (url.includes("/chunk?")) return Response.json({ ...sending, files: ready.files });
+    if (init?.method === "POST") return Response.json(sending);
+    return reply(held.length > 1 ? ready : null);
+  });
+  const { container, close } = await mount(undefined, {}, { connectionId: "invented-source" });
+  t.after(async () => { await close(); Reflect.deleteProperty(globalThis.navigator, "wakeLock"); Reflect.deleteProperty(dom.window.document, "visibilityState"); });
+  await chooseFile(container, new File(["file"], "backup.db"));
+  await act(async () => {
+    container.querySelector("form")?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  for (let turn = 0; turn < 100 && runs === 0; turn++) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.deepEqual(held, [1, 1]);
+  assert.equal(runs, 1);
+  assert.doesNotMatch(container.textContent, /The upload stopped/);
+});
+
+const stoppedFolder = { ...accepted, id: "unfinished", state: "uploading", reused_primary: true,
+  folder: { file_count: 4, manifest_index: 4, total_bytes: 16, received_bytes: 4, index: 1, offset: 0 } };
+
+test("another folder of the same name leaves nothing out of a stopped upload", async (t) => {
+  Object.defineProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory", { configurable: true, value: true });
+  t.after(() => Reflect.deleteProperty(dom.window.HTMLInputElement.prototype, "webkitdirectory"));
+  const manifest = Array.from({ length: 4 }, (_, index) => ({ path: "Media/" + index + ".txt",
+    size: 4, sha256: createHash("sha256").update("file").digest("hex") }));
+  const writes: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") writes.push(url);
+    if (url.includes("manifest_index=0")) return Response.json(manifest);
+    return url.endsWith("/unfinished") ? Response.json(stoppedFolder) : reply(stoppedFolder, accepted);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  const picker = container.querySelector<HTMLInputElement>("#connection-upload-folder")!;
+  await act(async () => picker.click());
+  const other = new File(["other"], "other.txt");
+  Object.defineProperty(other, "webkitRelativePath", { value: "Media/other.txt" });
+  Object.defineProperty(picker, "files", { configurable: true, value: [other] });
+  await act(async () => picker.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+  assert.deepEqual(writes, []);
+  assert.match(container.textContent, /Choose the same folder again to go on\./);
+  assert.match(container.textContent, /Files you added to the folder since then aren’t part of this upload/);
+});
+
+test("a saved list that can’t be read says so and keeps the folder window on offer", async (t) => {
+  Object.defineProperty(dom.window, "showDirectoryPicker", { configurable: true, value: async () => ({
+    name: "Media", async *values() { assert.fail("The folder should not be read without the saved list"); },
+  }) });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("manifest_index=0")) throw new TypeError("network connection was lost");
+    return url.endsWith("/unfinished") ? Response.json(stoppedFolder) : reply(stoppedFolder, accepted);
+  });
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(async () => {
+    await close();
+    Reflect.deleteProperty(dom.window, "showDirectoryPicker");
+    dom.window.history.replaceState(null, "", "/");
+  });
+  await click(container, "Choose the folder");
+  assert.match(container.textContent, /The upload stopped. What is saved stays saved. Try again\./);
+  assert.doesNotMatch(container.textContent, /half an hour|whole folder again first|can’t open a folder/);
+  assert.ok(button(container, "Choose the folder"));
+});

@@ -1298,6 +1298,10 @@ test("a folder resumes at its durable part and publishes the same tree after a r
   writeFileSync(join(set, "files", "Folder", "z"), "unacknowledged bytes", { flag: "a" });
   assert.equal((await resumed.snapshot(source)).stored_bytes, total - 3);
   await resumed.appendFolderPart(source, upload.id, 256, CONNECTION_UPLOAD_CHUNK_BYTES, body("AAA"), authorize);
+  // The answer to the last part can be lost. The page sends it again and must learn that it has arrived.
+  await assert.rejects(resumed.appendFolderPart(source, upload.id, 256, CONNECTION_UPLOAD_CHUNK_BYTES, body("AAA"), authorize), { code: "upload_offset_mismatch" });
+  const { index: end, offset: endOffset } = (await resumed.status(source, upload.id)).folder!;
+  await assert.rejects(resumed.appendFolderPart(source, upload.id, end, endOffset, body("more"), authorize), { code: "upload_not_writable" });
 
   renameSync(join(set, "files"), join(set, "published"));
   assert.equal((await resumed.complete(source, upload.id)).state, "complete");
