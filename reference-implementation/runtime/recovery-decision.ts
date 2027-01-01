@@ -513,6 +513,9 @@ export interface PressureEvidencePartition {
   readonly stale: RecoveryGapClassification[];
 }
 
+/** A stamp further ahead than this was written while the clock was wrong. It proves no recent pressure. */
+const MAX_CLOCK_LEAD_MS = 5 * 60 * 1000;
+
 /**
  * Partition a domain's pending pressure gaps into fresh vs stale evidence
  * relative to `now`. A row is FRESH iff its last-observed-pressure timestamp is
@@ -539,7 +542,7 @@ export function partitionPressureEvidence(
       continue;
     }
     const observedMs = parseIso(lastPressureAtForGap(row));
-    if (observedMs !== null && observedMs >= threshold) {
+    if (observedMs !== null && observedMs >= threshold && observedMs <= now + MAX_CLOCK_LEAD_MS) {
       fresh.push(classification);
     } else {
       stale.push(classification);
@@ -566,7 +569,7 @@ export function filterFreshPressureRows<T extends RecoveryGapRow>(
       return false;
     }
     const observedMs = parseIso(lastPressureAtForGap(row));
-    return observedMs !== null && observedMs >= threshold;
+    return observedMs !== null && observedMs >= threshold && observedMs <= now + MAX_CLOCK_LEAD_MS;
   });
 }
 
