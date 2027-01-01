@@ -922,7 +922,7 @@ test("another folder of the same name leaves nothing out of a stopped upload", a
 
 test("a saved list that can’t be read says so and keeps the folder window on offer", async (t) => {
   Object.defineProperty(dom.window, "showDirectoryPicker", { configurable: true, value: async () => ({
-    name: "Media", async *values() { assert.fail("The folder should not be read without the saved list"); },
+    name: "Media", values() { return assert.fail("The folder should not be read without the saved list"); },
   }) });
   t.mock.method(globalThis, "fetch", async (url: string) => {
     if (url.includes("manifest_index=0")) throw new TypeError("network connection was lost");
