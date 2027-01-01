@@ -9,9 +9,10 @@
 // in search; or the counts no longer match the records.
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import pg from "pg";
-import { registerConnector } from "../server/auth.ts";
+import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -23,6 +24,7 @@ import {
   ingestRecord,
   ingestRecords,
 } from "../server/records.ts";
+import { mountRefSourceWebhooks } from "../server/routes/source-webhooks.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { reconcileDirtyRetainedSize } from "../server/retained-size-read-model.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
@@ -414,32 +416,6 @@ const removeNotes = (declaration: Declaration) => {
 const contents = (store: Store) =>
   store.rows("SELECT record_key, record_json, version, deleted FROM records WHERE connector_instance_id = $1 ORDER BY version", [SOURCE]);
 
-// A webhook saves one record with `ingestRecord` and does not demand that the stream is declared.
-for (const { before, name, save } of [
-  { before: (known: Input[]) => known.slice(0, 1), name: "a webhook's record", save: 1 },
-  ...CHANGES_DURING_A_SAVE,
-]) {
-  test(`a first copy stays when its stream is removed during a save that does not demand the stream: ${name}`, async (t) => {
-    await onEachStore(t, async (store) => {
-      await changeDeclaration(store, notesAre({ semantics: "append_only" }));
-      const first = notes(10, "known");
-      await ingestRecords(TARGET, first, undefined, ADMITTED);
-      const stored = await contents(store);
-      const batch = before(first.map((record) => note(String(record.key), "changed")));
-      beforeSave(save, () => changeDeclaration(store, removeNotes)); // This process still has the stream in its cache.
-      if (name.startsWith("a webhook")) {
-        await assert.rejects(ingestRecord(TARGET, batch[0] as Input, ADMITTED), { code: "connector_declaration_changed" });
-      } else {
-        const outcomes = await ingestRecords(TARGET, batch, undefined, ADMITTED);
-        for (const outcome of outcomes.slice(name.includes("full group") ? 100 : 0)) {
-          assert.deepEqual([refused(outcome)?.code, refused(outcome)?.retryable], ["connector_declaration_changed", true]);
-        }
-      }
-      assert.deepEqual((await contents(store)).slice(0, 10), stored);
-    }, "postgres");
-  });
-}
-
 /** Change the declaration once, when a save on SQLite has prepared its record and does not have the write lock yet. */
 function beforeTheWriteLock(change: (declaration: Declaration) => void): void {
   __setCrashPointHookForTest((point) => {
@@ -454,6 +430,48 @@ function beforeTheWriteLock(change: (declaration: Declaration) => void): void {
   });
 }
 
+test("a webhook event replaces no first copy when its stream is removed during its first record", async (t) => {
+  await onEachStore(t, async (store) => {
+    const event = (key: string, text: string) => ({ ...note(key, text), stream: "events" }) as Input;
+    await ingestRecords(TARGET, [event("a", "first"), event("b", "first")], undefined, ADMITTED);
+    const stored = await contents(store);
+
+    let handler: ((req: unknown, res: unknown) => unknown) | undefined;
+    let failure: unknown;
+    const app = { post: (_path: string, _options: unknown, registered: typeof handler) => (handler = registered) };
+    mountRefSourceWebhooks(app as never, {
+      getSourceWebhookEventStore: () => ({ claimEvent: () => true }),
+      handleError: (_res: unknown, error: unknown) => {
+        failure = error;
+      },
+      ingestRecord,
+      parseSourceWebhookSecrets: () => new Map([["probe", { connectorId: CONNECTOR_ID, connectorInstanceId: SOURCE, ownerSubjectId: "owner_local", secret: "s" }]]),
+      resolveRegisteredConnectorManifest: () => getConnectorManifest(CONNECTOR_ID),
+      resolveRunSettings: () => Promise.resolve({ connectorOptions: null, leftOut: new Set() }),
+      resolveSourceWebhookTarget: (target: unknown) => target,
+    } as never);
+
+    const removeEvents = (declaration: Declaration) => {
+      declaration.streams = declaration.streams.filter(({ name }) => name !== "events");
+    };
+    if (store.name === "sqlite") {
+      beforeTheWriteLock(removeEvents);
+    } else {
+      beforeSave(1, () => changeDeclaration(store, removeEvents)); // The first record is prepared from this process's cache.
+    }
+    const body = JSON.stringify({ action: "ingest_records", records: [event("a", "changed"), event("b", "changed")], stream: "events" });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const headers = {
+      "pdpp-webhook-event-id": "evt",
+      "pdpp-webhook-signature": `sha256=${createHmac("sha256", "s").update(`evt.${timestamp}.${body}`).digest("hex")}`,
+      "pdpp-webhook-timestamp": timestamp,
+    };
+    await handler?.({ body, headers, params: { sourceId: "probe" } }, {});
+    assert.equal((failure as { name?: string } | undefined)?.name, "RecordsIngestSystemicFailureError");
+    assert.deepEqual(await contents(store), stored);
+  });
+});
+
 test("SQLite: a declaration that changes after a record was prepared and before the write lock is seen", async (t) => {
   await onEachStore(t, async (store) => {
     await ingestRecord(TARGET, note("a"), ADMITTED);
@@ -467,7 +485,7 @@ test("SQLite: a declaration that changes after a record was prepared and before 
     await reset();
 
     beforeTheWriteLock(removeNotes);
-    await assert.rejects(ingestRecord(TARGET, note("a", "changed"), ADMITTED), changed);
+    await assert.rejects(ingestRecord(TARGET, note("a", "changed"), { ...ADMITTED, requireDeclaredStream: true }), changed);
     await reset();
 
     // A device upload brings the facts it read before its reservation, so preparing again cannot help it.

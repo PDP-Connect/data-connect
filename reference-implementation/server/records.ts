@@ -356,14 +356,10 @@ interface RecordIngestOptions {
   requireConnectionAdmission?: boolean;
   /**
    * The caller accepts records only for streams that the connector declares. It looked before the save; the save looks
-   * again, in its transaction. Left out by callers that store records without a declaration.
+   * again, in its transaction. Every route that saves sent records sets it or brings the facts of a device attempt:
+   * without either, a stream that is removed meanwhile gets the defaults, which replace a first copy.
    */
   requireDeclaredStream?: boolean;
-  /**
-   * Streams that an attempt of this call was prepared for as declared. If a later attempt finds such a stream gone, the
-   * save is refused: it never goes on under the rules for a stream without a declaration.
-   */
-  streamsSeenDeclared?: Set<string>;
   /** The artifact the records came from. Saved with each accepted record, in the same transaction. */
   provenance?: RecordProvenance;
   /** See `RecordIngestOutcome.resetGeneration`; search entries are published only under it. */
@@ -2348,7 +2344,6 @@ async function ingestRecordsWithinCoordinator(
     ...(requireDeclaredStream ? { requireDeclaredStream } : {}),
     ...(provenance ? { provenance } : {}),
     ...(runId ? { runId } : {}),
-    streamsSeenDeclared: new Set(),
   };
   // Computed once per batch, not per record: the storage backend cannot
   // change mid-batch, and this decides whether the explicit yield below
@@ -2507,12 +2502,11 @@ function ingestRecordWithinCoordinator(
   record: RecordEnvelope,
   options: RecordIngestOptions
 ): Promise<RecordIngestOutcome> {
-  const saveOptions = { ...options, streamsSeenDeclared: options.streamsSeenDeclared ?? new Set<string>() };
   if (isPostgresStorageBackend()) {
-    return ingestPostgresRecord(storageTarget, record, saveOptions);
+    return ingestPostgresRecord(storageTarget, record, options);
   }
 
-  return withOneMoreAttempt(() => ingestSqliteRecord(storageTarget, record, saveOptions));
+  return withOneMoreAttempt(() => ingestSqliteRecord(storageTarget, record, options));
 }
 
 function toPostgresRecordInput(record: RecordEnvelope): {
@@ -2582,7 +2576,6 @@ function toPostgresIngestOptions(options: RecordIngestOptions) {
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
     ...(options.requireDeclaredStream ? { requireDeclaredStream: true } : {}),
     ...(options.runId ? { runId: options.runId } : {}),
-    ...(options.streamsSeenDeclared ? { streamsSeenDeclared: options.streamsSeenDeclared } : {}),
   };
 }
 
@@ -2827,10 +2820,7 @@ async function ingestSqliteRecord(
   } else {
     declarationRevision = storedSqliteDeclaration(connectorId);
     const declared = declaredStreamIn(declarationRevision, stream);
-    if (declared) {
-      options.streamsSeenDeclared?.add(stream);
-    }
-    streamIsMissing = !declared && Boolean(options.requireDeclaredStream || options.streamsSeenDeclared?.has(stream));
+    streamIsMissing = Boolean(options.requireDeclaredStream && !declared);
     primaryKey = normalizePrimaryKey(declared?.primary_key);
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;

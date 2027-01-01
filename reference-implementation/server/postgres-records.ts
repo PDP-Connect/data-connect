@@ -398,8 +398,6 @@ interface IngestOptions {
   requireConnectionAdmission?: boolean;
   /** See RecordIngestOptions.requireDeclaredStream in server/records.ts. */
   requireDeclaredStream?: boolean;
-  /** See RecordIngestOptions.streamsSeenDeclared in server/records.ts. */
-  streamsSeenDeclared?: Set<string>;
   /** See RecordIngestOptions.runId in server/records.ts. */
   runId?: string | null;
 }
@@ -2408,9 +2406,6 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
     attemptStreamFacts && record.missing_fields === undefined
       ? null
       : await getCachedPostgresDeclaration(resolvedConnectorId, stream);
-  if (declaration?.stream) {
-    options.streamsSeenDeclared?.add(stream);
-  }
   const identityManifestStream = attemptStreamFacts
     ? manifestStreamFromFacts(attemptStreamFacts)
     : (declaration?.stream ?? null);
@@ -2835,22 +2830,18 @@ export async function withOneMoreAttempt<T>(prepareAndSave: () => Promise<T>, af
 async function assertPostgresDeclarationUnchanged(
   client: PgClient,
   connectorId: string,
-  prepared: readonly Pick<PreparedIngest, "declarations" | "stream">[],
+  prepared: readonly Pick<PreparedIngest, "declarations">[],
   options: IngestOptions
 ): Promise<void> {
-  if (prepared.every((entry) => entry.declarations.length === 0)) {
+  const declarations = prepared.flatMap((entry) => entry.declarations);
+  if (declarations.length === 0) {
     return;
   }
   const { rows } = await client.query("SELECT xmin::text AS revision FROM connectors WHERE connector_id = $1", [
     connectorId,
   ]);
   const current = (rows[0]?.revision as string | undefined) ?? null;
-  const mustBeDeclared = (stream: string) => options.requireDeclaredStream || options.streamsSeenDeclared?.has(stream);
-  if (
-    prepared.some((entry) =>
-      entry.declarations.some(({ revision, stream }) => revision !== current || (!stream && mustBeDeclared(entry.stream)))
-    )
-  ) {
+  if (declarations.some(({ revision, stream }) => revision !== current || (options.requireDeclaredStream && !stream))) {
     invalidatePostgresRecordManifestCache(connectorId);
     throw new DeclarationChangedError();
   }
