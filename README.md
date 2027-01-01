@@ -297,8 +297,9 @@ Claude Code and Codex. In a team workspace, an admin may have to add it.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
    to get an address it can reach. ChatGPT and Claude on the web need a public
    HTTPS address. The app can get one on a Mac or Linux, not on Windows yet; there,
-   use Claude Code or Codex. On your own server, you set up that address yourself and start the
-   container again with new settings: [the steps](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
+   use Claude Code or Codex. On your own server, use [your domain and an HTTPS
+   reverse proxy](deploy/docker/README.md#reverse-proxy) or [a tunnel you
+   provide](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
 3. Copy **Server address** into the assistant's custom connection settings.
    When it asks for access, choose what it may read and approve the request.
 4. In a chat, select DataConnect and ask a question about the records you shared.
