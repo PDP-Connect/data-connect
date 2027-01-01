@@ -30,6 +30,7 @@
 
 import { RESTART_TERMINAL_REASONS } from "../lib/restart-reasons.ts";
 import { BLOCKED_PROMOTION_THRESHOLD } from "./connection-health-policy.ts";
+import { CLOCK_SKEW_MS } from "./scheduler-daily-slot.ts";
 import type { RunRecord, RunStatus } from "./scheduler-domain-types.ts";
 
 // ─── Tunables ──────────────────────────────────────────────────────────────
@@ -92,6 +93,11 @@ export interface ComputeBackoffOptions {
   readonly maxBackoffExp?: number;
   /** Absolute ceiling (ms) on the back-off delay. */
   readonly maxBackoffMs?: number;
+  /**
+   * The time now. With it, a failure from the future is passed over: it was stored while the computer's clock ran
+   * ahead, so no success since could ever come after it.
+   */
+  readonly nowMs?: number;
 }
 
 export interface BackoffDecision {
@@ -300,7 +306,8 @@ export function computeNextRunWithBackoff(
   // inflated back-off curve forever.
   const { consecutiveFailures, reasonClass } = countConsecutiveSameClassFailures(
     history,
-    normalizeOptionalEpochMs(options.lastSuccessAtMs)
+    normalizeOptionalEpochMs(options.lastSuccessAtMs),
+    options.nowMs ?? null
   );
 
   if (consecutiveFailures < threshold || reasonClass === null) {
@@ -367,7 +374,8 @@ function toIsoTimestamp(epochMs: number): string {
 function countConsecutiveSameClassFailures(
   history: readonly RunRecord[],
   /** A success the history does not hold, or `null` when none is known. */
-  externalSuccessAtMs: number | null
+  externalSuccessAtMs: number | null,
+  nowMs: number | null
 ): {
   consecutiveFailures: number;
   reasonClass: string | null;
@@ -394,6 +402,7 @@ function countConsecutiveSameClassFailures(
       // reset nor extend the streak. Skip past them.
       continue;
     }
+    if (nowMs !== null && (recordTimestampMs(record) ?? 0) > nowMs + CLOCK_SKEW_MS) continue;
     if (isCertifiedStreamFailureWithCommittedSiblings(record)) {
       // Not counted, and it ends the streak (it is not transparent like a
       // `skipped` record). The runtime certified that this run reached the

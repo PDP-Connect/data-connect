@@ -127,6 +127,7 @@ export type Turn =
 	| "sign-in-failed"
 	| "fail"
 	| "fail-stretch"
+	| "fail-when-freed"
 	| "hang"
 	| "note-rest"
 	| "note-rest-and-say-so"
@@ -142,6 +143,7 @@ export type Turn =
  * `extras-failed`: reads its part, and ends as failed because it could not read its other stream.
  * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
  * `fail`: reports a failure that trying again at once cannot help, so one sync is one failure.
+ * `fail-when-freed`: hangs, and then fails like `fail`.
  * `note-rest`: saves its place past the whole list and notes every item it did not open as a DETAIL_GAP; a later run opens
  * the noted ones. `note-rest-and-say-so`: also says that there is more, as long as something is noted.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
@@ -217,16 +219,17 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const to = Math.min(${itemCount}, from + ${PER_RUN});
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
   if (turn === "fail-stretch") read.pop();
-  if (turn === "crash" || turn === "fail" || turn === "sign-in-failed") read.length = 0;
+  if (turn === "crash" || turn === "fail" || turn === "fail-when-freed" || turn === "sign-in-failed") read.length = 0;
   // Before anything the test can see: it may take the mark away as soon as it sees this run.
-  if (turn?.endsWith("hang")) writeFileSync(markOf(nth), "");
+  if (turn?.endsWith("hang") || turn === "fail-when-freed") writeFileSync(markOf(nth), "");
   appendFileSync(reads, JSON.stringify(read) + "\\n");
   if (turn === "crash") process.exit(1);
   if (turn === "sign-in-failed") {
     send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "authentication_error", message: "Sign in again.", retryable: false } });
     process.exit(1);
   }
-  if (turn === "fail") {
+  while (turn === "fail-when-freed" && existsSync(markOf(nth))) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (turn === "fail" || turn === "fail-when-freed") {
     send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "The stand-in failed.", retryable: false } });
     process.exit(1);
   }

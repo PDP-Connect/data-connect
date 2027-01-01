@@ -2449,7 +2449,7 @@ async function buildSchedulerBackoffApi(
     facts.recentRuns.map(toBackoffRunRecord),
     intervalMs,
     lastRunTimeMs,
-    { lastSuccessAtMs: lastReadingSuccessMs(facts) }
+    { lastSuccessAtMs: lastReadingSuccessMs(facts), nowMs: Date.now() }
   );
   const dailySlot = facts.hold.start === "now" && facts.dailySlotRows
     ? planDailySlot({ rows: facts.dailySlotRows, blocked: decision.recommendedHealthState === "blocked",

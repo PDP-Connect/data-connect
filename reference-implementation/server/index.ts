@@ -12576,7 +12576,7 @@ export function createReferenceSchedulerManager({
           } as unknown as Awaited<ReturnType<RunManagedFn>>;
         }) as RunManagedFn)
       : null;
-    scheduler = createProductionScheduler({
+    const built = createProductionScheduler({
       ...(beginRunObservation && { beginRunObservation }),
       dailySlotScope: SCHEDULER_SCOPE,
       ...(schedulerClearInterval ? { clearInterval: schedulerClearInterval } : {}),
@@ -12823,6 +12823,8 @@ export function createReferenceSchedulerManager({
           },
           "scheduled connector run completed"
         );
+        // A schedule change during the run put another scheduler in place of this one.
+        if (scheduler !== built) scheduler?.noteRunEnded(record);
       },
       registerRunCancellation,
       resolveStaticSecretRunEnv:
@@ -12860,7 +12862,8 @@ export function createReferenceSchedulerManager({
         );
       },
     });
-    scheduler.start();
+    scheduler = built;
+    built.start();
     logger?.info?.({ schedules: connectors.length }, "reference scheduler started");
   }
 

@@ -234,6 +234,53 @@ test("a key that goes bad after the clock was set back tells the person once, an
   assert.deepEqual(await threeMoreStarts(source), [1, 1, 1], "the sync that ended in the future is not the newest");
 });
 
+test("failures from when the computer's clock ran ahead do not stop a source that works again", async (t) => {
+  const source = await install(t, "clock-ran-ahead", Object.fromEntries(Array.from({ length: 7 }, (_, n) => [n + 1, "fail" as const])));
+  const right = Date.now();
+  t.mock.timers.setTime(right + 400 * DAY);
+  await failTimes(t, source, 7);
+  t.mock.timers.setTime(right + 8 * DAY);
+  await source.sync();
+  await until("the sync the person started", () => source.runs().at(-1) === "succeeded");
+  await source.runsAfter(DAY);
+  await source.runsAfter(DAY);
+  assert.deepEqual(source.runs().filter((status) => status !== "skipped").slice(-3), ["succeeded", "succeeded", "succeeded"]);
+});
+
+for (const [what, change] of [
+  ["saved again", (source: Awaited<ReturnType<typeof install>>) => source.resume()],
+  ["paused and resumed", async (source: Awaited<ReturnType<typeof install>>) => {
+    await source.pause();
+    await source.resume();
+  }],
+] as const) {
+  test(`a schedule that is ${what} during a sync leaves the next one where it was when the sync fails`, async (t) => {
+    const source = await install(t, `schedule-${what.replaceAll(" ", "-")}`, { 1: "fail-when-freed" });
+    await source.resume();
+    await until("the first sync", () => source.reads().length === 1);
+    await change(source);
+    source.endHung();
+    await until("its end", () => source.settledRuns() >= 1);
+    await source.quietFor(DAY - 2 * PAUSE, 2 * PAUSE);
+    await source.runsAfter(4 * PAUSE);
+    assert.equal(source.reads().length, 2);
+  });
+}
+
+test("failures of syncs during which the schedule was saved count toward the pauses between tries", async (t) => {
+  const source = await install(t, "schedule-saved-each-time", {}, "fail-when-freed");
+  await source.resume();
+  for (let nth = 1; nth <= 4; nth += 1) {
+    await until(`sync ${nth}`, () => source.reads().length === nth, source.tick);
+    await source.resume();
+    source.endHung();
+    await until("its end", () => source.settledRuns() >= nth);
+    if (nth < 4) t.mock.timers.tick(DAY);
+  }
+  await source.quietFor(DAY / 2);
+  assert.equal(source.noted("schedule.back_off.started:"), 1);
+});
+
 test("a source that only said what it was waiting for when DataConnect restarted starts again by itself", async (t) => {
   const source = await install(t, "tells", { 1: "tell-and-hang" });
   await source.resume();
