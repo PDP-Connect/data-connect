@@ -29,6 +29,7 @@
  * controller's `cancelRun(runId, ownerSubjectId)` primitive (the P0 fix).
  */
 
+import { runWaitDiagnostics } from "./helpers/run-wait-diagnostics.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -195,11 +196,13 @@ async function waitForRunTerminal(
   timeoutMs = 5000
 ): Promise<TimelineEvent[]> {
   const deadline = Date.now() + timeoutMs;
+  const diagnostic = runWaitDiagnostics();
   while (Date.now() < deadline) {
     // biome-ignore lint/performance/noAwaitInLoops: Sequential poll-until-ready is the intentional wait strategy here.
     const { status, body } = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
       headers: { Cookie: cookie },
     });
+    diagnostic.observe(status, body);
     const events = Array.isArray(body.data) ? (body.data as TimelineEvent[]) : [];
     const isTerminal = (event: TimelineEvent) =>
       event.event_type === "run.completed" || event.event_type === "run.failed" || event.event_type === "run.cancelled";
@@ -208,7 +211,7 @@ async function waitForRunTerminal(
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`Timed out waiting for run ${runId} to finish`);
+  throw diagnostic.error(`Timed out waiting for run ${runId} to finish`);
 }
 
 // A connector that requests one credential interaction on START, then

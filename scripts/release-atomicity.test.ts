@@ -985,3 +985,46 @@ describe("the superseded-version report", () => {
   })
 
 })
+
+describe("post-release propagation across all packages", () => {
+  it("checks missing packages concurrently within one propagation window and names every miss", async () => {
+    const { main } = await import("./verify-release-complete.js")
+    const { lockstepPackageNames } = await import("./lockstep-packages.js")
+    const packages = lockstepPackageNames(REPO_ROOT)
+    const stub = makeStubNpm({view:{}})
+    const previousPath=process.env.PATH
+    const previousArgv=process.argv
+    const realExit=process.exit
+    const realErr=process.stderr.write
+    let stderr="", status=0, active=0, maximum=0, waits=0
+    class ExitSignal extends Error { constructor(readonly code:number) { super("exit") } }
+    try {
+      process.env.PATH=`${stub.dir}:${previousPath ?? ""}`
+      process.argv=[process.argv[0]!,"fixture","9.9.9"]
+      process.exit=((code?:number)=>{throw new ExitSignal(code ?? 0)}) as typeof process.exit
+      process.stderr.write=((chunk:string)=>{stderr+=chunk;return true}) as typeof process.stderr.write
+      try {
+        await main({delayMs:100,sleepFn:async ms=>{
+          waits++;active++;maximum=Math.max(maximum,active)
+          await new Promise(resolve=>setTimeout(resolve,ms))
+          active--
+        }})
+      } catch(error) {
+        if (!(error instanceof ExitSignal)) throw error
+        status=error.code
+      }
+      expect(packages.length).toBeGreaterThanOrEqual(4)
+      expect(status).toBe(1)
+      expect(waits).toBe(7*packages.length)
+      expect(maximum).toBeGreaterThan(1)
+      for(const name of packages) expect(stderr).toContain(name)
+      expect(stderr).toContain("INCOMPLETE")
+    } finally {
+      process.env.PATH=previousPath
+      process.argv=previousArgv
+      process.exit=realExit
+      process.stderr.write=realErr
+      stub.cleanup()
+    }
+  }, 30000)
+})

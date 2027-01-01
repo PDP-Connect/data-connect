@@ -2,11 +2,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The one check a branch ruleset requires. It waits for every other workflow
-// that GitHub started for the same commit and event, then passes only when all
-// of them passed or were skipped. Which tests must pass is therefore decided by
-// the workflow files in this repository, not by the repository settings: add or
-// remove a workflow and the gate follows without a settings change.
+// Advisory summary of other workflows for the same commit and event.
+// The native required checks are listed in .github/required-checks.json.
+// This summary waits for non-advisory workflows and never changes branch rules.
 //
 // Runs of the same workflow for the same commit (a reopened pull request, a
 // re-run) are reduced to the newest one. Runs of this workflow are ignored.
@@ -29,18 +27,24 @@ const PASSING = new Set(["success", "skipped", "neutral"])
  * @param {string[]} [expected] workflow names that must have a run
  * @returns {{state: "pending" | "pass" | "fail", pending: string[], failed: string[]}}
  */
-export function mergeGateVerdict(runs, selfWorkflowId, expected = []) {
+export function mergeGateVerdict(runs, selfWorkflowId, expected = [], advisoryPaths = new Set()) {
   const newest = new Map()
   for (const run of runs) {
-    if (run.workflow_id === selfWorkflowId) continue
+    if (run.workflow_id === selfWorkflowId || advisoryPaths.has(run.path)) continue
     const seen = newest.get(run.workflow_id)
     const order = (r) => [r.run_number, r.run_attempt ?? 1]
     if (!seen || compare(order(run), order(seen)) > 0) newest.set(run.workflow_id, run)
   }
   const pending = []
   const failed = []
-  const present = new Set([...newest.values()].map((run) => run.name))
-  for (const name of expected) if (!present.has(name)) pending.push(`${name} (not started)`)
+  const present = [...newest.values()]
+  for (const workflow of expected) {
+    const name = typeof workflow === "string" ? workflow : workflow.name
+    const found = typeof workflow === "string"
+      ? present.some(run => run.name === name)
+      : present.some(run => run.path === workflow.path)
+    if (!found) pending.push(`${name} (not started)`)
+  }
   for (const run of newest.values()) {
     if (run.status !== "completed") pending.push(run.name)
     else if (!PASSING.has(run.conclusion ?? "")) failed.push(`${run.name}: ${run.conclusion}`)
@@ -130,16 +134,35 @@ export function workflowStarts(workflow, { event, baseRef, action, files = [] })
 // Names of the workflows the gate must see a run of. Past the file limit GitHub's
 // path decision cannot be reproduced, so path-filtered workflows are not waited
 // for; a run of one that GitHub does start still counts once it is listed.
-export function expectedWorkflows(workflows, context) {
+function expectedWorkflowRuns(workflows, context, advisoryPaths = new Set()) {
   const pathsKnown = context.event !== "pull_request" || (context.files ?? []).length <= PATH_FILTER_FILE_LIMIT
   return workflows
     .filter((workflow) => {
+      if (advisoryPaths.has(workflow.path)) return false
       const filter = workflow.pullRequest
       if (!pathsKnown && filter && (filter.paths || filter["paths-ignore"])) return false
       return workflowStarts(workflow, context)
     })
-    .map((workflow) => workflow.name)
-    .sort()
+}
+export function expectedWorkflows(workflows, context, advisoryPaths = new Set()) {
+  return expectedWorkflowRuns(workflows, context, advisoryPaths).map(workflow => workflow.name).sort()
+}
+
+// Only the exact configured workflow path is advice. An unreadable or
+// malformed list is a hard failure, never an empty or guessed allowlist.
+export function readAdvisoryPaths(path = new URL("../.github/required-checks.json", import.meta.url)) {
+  const config = JSON.parse(readFileSync(path, "utf8"))
+  if (!config || !Array.isArray(config.required) || config.required.length === 0 ||
+      !config.advisory || typeof config.advisory !== "object" || Array.isArray(config.advisory)) {
+    throw new Error("Invalid required-checks advisory list")
+  }
+  const result = new Set()
+  for (const [file, reason] of Object.entries(config.advisory)) {
+    if (!/^[A-Za-z0-9_.-]+\.ya?ml$/.test(file) || typeof reason !== "string" || !reason.trim())
+      throw new Error("Invalid required-checks advisory entry")
+    result.add(`.github/workflows/${file}`)
+  }
+  return result
 }
 
 async function listChangedFiles({ repo, pullRequest, token }) {
@@ -199,20 +222,23 @@ async function main() {
     throw new Error("Needs GITHUB_REPOSITORY, HEAD_SHA, GITHUB_EVENT_NAME, GITHUB_RUN_ID, GH_TOKEN and BASE_REF.")
   }
   const workflows = JSON.parse(readFileSync(new URL("./merge-gate-triggers.json", import.meta.url), "utf8"))
+  const advisoryPaths = readAdvisoryPaths()
+  if (!Array.isArray(workflows) || workflows.some(w => typeof w?.path !== "string" || !w.path.startsWith(".github/workflows/")))
+    throw new Error("Workflow trigger file is missing required paths")
   const files =
     event === "pull_request" ? await listChangedFiles({ repo, pullRequest: process.env.PR_NUMBER, token }) : []
-  const expected = expectedWorkflows(workflows, {
+  const expected = expectedWorkflowRuns(workflows, {
     event,
     baseRef: process.env.BASE_REF.replace(/^refs\/heads\//, ""),
     action: process.env.EVENT_ACTION,
     files,
-  })
-  console.log(`Waiting for: ${expected.join(", ") || "no named workflows"}`)
+  }, advisoryPaths)
+  console.log(`Waiting for: ${expected.map(w => w.name).sort().join(", ") || "no named workflows"}`)
   let lastReport = ""
   let passedOnce = false
   for (;;) {
     const { runs, self } = await findOwnRun(() => listRuns({ repo, headSha, event, token }), runId, { intervalMs })
-    const verdict = mergeGateVerdict(sameEventRuns(runs, self, process.env.PR_NUMBER), self.workflow_id, expected)
+    const verdict = mergeGateVerdict(sameEventRuns(runs, self, process.env.PR_NUMBER), self.workflow_id, expected, advisoryPaths)
     const report = JSON.stringify(verdict)
     if (report !== lastReport) {
       console.log(`${new Date().toISOString()} ${verdict.state}; waiting on: ${verdict.pending.join(", ") || "nothing"}`)
@@ -227,7 +253,7 @@ async function main() {
     // polls in a row see nothing left to wait for.
     if (verdict.state === "pass") {
       if (passedOnce) {
-        console.log("Every other workflow for this commit passed.")
+        console.log("Every non-advisory workflow for this commit passed.")
         return
       }
       passedOnce = true

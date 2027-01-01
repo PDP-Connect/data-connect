@@ -1,10 +1,12 @@
 [
   {
+    "path": ".github/workflows/browser-stack-bump.yml",
     "name": "Browser stack bump",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/browser-tests.yml",
     "name": "browser-tests",
     "pullRequest": {
       "branches-ignore": [
@@ -26,6 +28,7 @@
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/client-tests.yml",
     "name": "client-tests",
     "pullRequest": {
       "branches-ignore": [
@@ -35,6 +38,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/consumer-drift-signal.yml",
     "name": "Consumer drift signal",
     "pullRequest": {
       "branches-ignore": [
@@ -44,11 +48,13 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/core-latest.yml",
     "name": "core-latest",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/data-connect-conformance.yml",
     "name": "DataConnect conformance",
     "pullRequest": {
       "paths": [
@@ -63,6 +69,7 @@
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/deploy-tooling.yml",
     "name": "deploy-tooling",
     "pullRequest": {
       "branches-ignore": [
@@ -72,11 +79,13 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/desktop-release.yml",
     "name": "Automatic desktop release",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/docker-images.yml",
     "name": "docker-images",
     "pullRequest": {
       "branches-ignore": [
@@ -86,6 +95,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/encrypted-sqlite-matrix.yml",
     "name": "Encrypted SQLite and sqlite-vec matrix",
     "pullRequest": {
       "branches-ignore": [
@@ -95,21 +105,25 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/follow-conformance-suite.yml",
     "name": "Follow the conformance suite",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/large-upload-proof.yml",
     "name": "large-upload-proof",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/lint-changed-lines.yml",
     "name": "lint changed lines",
     "pullRequest": {},
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/local-collector-pack-install-run.yml",
     "name": "local-collector pack-install-run",
     "pullRequest": {
       "branches-ignore": [
@@ -119,6 +133,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/local-collector-windows.yml",
     "name": "local-collector windows",
     "pullRequest": {
       "branches-ignore": [
@@ -128,6 +143,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/managed-connector-oci-e2e.yml",
     "name": "managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore)",
     "pullRequest": {
       "branches-ignore": [
@@ -137,6 +153,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/mutation.yml",
     "name": "mutation",
     "pullRequest": {
       "branches-ignore": [
@@ -146,11 +163,13 @@
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/npm-release.yml",
     "name": "npm-release",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/package-verify.yml",
     "name": "package-verify",
     "pullRequest": {
       "branches-ignore": [
@@ -160,31 +179,37 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/people-known-red-gate.yml",
     "name": "People known gaps",
     "pullRequest": {},
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/prune-superseded-caches.yml",
     "name": "prune superseded caches",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/reachability-socket-home.yml",
     "name": "Remote access socket path",
     "pullRequest": {},
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/reference-affected-feedback.yml",
     "name": "Reference affected feedback",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/reference-dependency-cache.yml",
     "name": "Warm reference dependency caches",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/reference-implementation-postgres.yml",
     "name": "reference-implementation postgres",
     "pullRequest": {
       "types": [
@@ -199,6 +224,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/reference-implementation.yml",
     "name": "reference-implementation",
     "pullRequest": {
       "types": [
@@ -213,6 +239,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/reference-main-full-run.yml",
     "name": "reference full run before main",
     "pullRequest": {
       "types": [
@@ -228,11 +255,13 @@
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/reference-nightly-report.yml",
     "name": "scheduled run report",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/release.yml",
     "name": "Release manual-install artifacts",
     "pullRequest": {
       "branches-ignore": [
@@ -242,6 +271,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/rust-unit-tests.yml",
     "name": "rust-unit-tests",
     "pullRequest": {
       "branches-ignore": [
@@ -251,6 +281,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/scene-checks.yml",
     "name": "scene-checks",
     "pullRequest": {
       "branches-ignore": [
@@ -260,16 +291,19 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/shared-branch-signoff.yml",
     "name": "shared branch sign-off",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/site-follow.yml",
     "name": "site-follow",
     "pullRequest": null,
     "mergeGroup": null
   },
   {
+    "path": ".github/workflows/spdx-headers.yml",
     "name": "SPDX headers",
     "pullRequest": {
       "branches-ignore": [
@@ -279,6 +313,7 @@
     "mergeGroup": {}
   },
   {
+    "path": ".github/workflows/test-scratch-lifecycle.yml",
     "name": "test-scratch-lifecycle",
     "pullRequest": {
       "branches-ignore": [
