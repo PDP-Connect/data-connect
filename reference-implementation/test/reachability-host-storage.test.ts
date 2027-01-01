@@ -190,6 +190,11 @@ test("identity: the instance survives a restart and every start has a new boot",
     assert.equal(second.instanceId, first.instanceId)
     assert.notEqual(second.bootId, first.bootId)
     assert.equal(statSync(join(dir, "reachability", "instance-id")).mode & 0o777, 0o600)
+    // A full disk can leave an empty file. It names no instance, so the next start writes a new one.
+    writeFileSync(join(dir, "reachability", "instance-id"), "")
+    const healed = loadHostIdentity(join(dir, "reachability"))
+    assert.equal(loadHostIdentity(join(dir, "reachability")).instanceId, healed.instanceId)
+    assert.deepEqual(readdirSync(join(dir, "reachability")), ["instance-id"])
     // A damaged file is not silently replaced by a new instance.
     writeFileSync(join(dir, "reachability", "instance-id"), "not-a-uuid\n")
     assert.throws(() => loadHostIdentity(join(dir, "reachability")), /instance_id_unreadable/)

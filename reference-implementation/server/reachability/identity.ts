@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostIdentity } from "@tnunamak/gozar";
 
@@ -18,13 +18,22 @@ export function loadHostIdentity(dir: string): HostIdentity {
   let instanceId = readInstanceId(path);
   if (!instanceId) {
     instanceId = randomUUID();
+    // Written in full beside its place first: a full disk must not leave a cut file under the real name.
+    const temp = `${path}.${instanceId}.tmp`;
     try {
-      writeFileSync(path, `${instanceId}\n`, { flag: "wx", mode: 0o600 });
+      writeFileSync(temp, `${instanceId}\n`, { flag: "wx", flush: true, mode: 0o600 });
+      // An empty file is what a full disk left behind earlier. It names no installation.
+      if (statSync(path, { throwIfNoEntry: false })?.size === 0) {
+        rmSync(path, { force: true });
+      }
+      linkSync(temp, path);
     } catch (error) {
       if ((error as { code?: string }).code !== "EEXIST") {
         throw error;
       }
       instanceId = readInstanceId(path);
+    } finally {
+      rmSync(temp, { force: true });
     }
   }
   if (!instanceId) {
