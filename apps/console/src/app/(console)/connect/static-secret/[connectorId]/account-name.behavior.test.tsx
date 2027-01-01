@@ -262,6 +262,30 @@ test("while data is added the page counts what has arrived, and shows no count i
   dom.window.history.replaceState(null, "", "/");
 });
 
+test("the count is not asked for again after three failures in a row", async (t) => {
+  const reading = { id: "file", state: "ready", run_id: "failing", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+    if (!String(url).startsWith("/_ref/runs/")) return reply(reading, null);
+    reads += 1;
+    return Response.json({ error: { message: "Unavailable." } }, { status: 503 });
+  });
+  const later: Array<() => void> = [];
+  const real = dom.window.setTimeout.bind(dom.window);
+  t.mock.method(dom.window, "setTimeout", (callback: () => void, delay?: number) => {
+    if (delay !== 30_000) return real(callback, delay);
+    later.push(callback);
+    return 0;
+  });
+  const { close } = await mount(undefined, inventedMethods, { connectionId: "invented-source" });
+  t.after(close);
+  for (let turn = 0; turn < 6; turn += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { later.shift()?.(); });
+  }
+  assert.equal(reads, 3);
+});
+
 const accepted = {
   id: "primary", state: "opened", run_id: "accepted", files: [], primary_name: "backup.db", finished_at: 100, saved_at: 100,
   records_copied: 1,
