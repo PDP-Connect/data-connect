@@ -61,6 +61,12 @@ async function change(sql: string, args: (string | null)[]): Promise<boolean> {
   return execDynamicSqlAcknowledged(sql, args).changes > 0;
 }
 
+/** Whether a source holds any record that was not deleted. */
+export async function sourceHasLiveRecords(connectorInstanceId: string): Promise<boolean> {
+  const sql = "SELECT 1 AS live FROM records WHERE connector_instance_id = ? AND NOT deleted LIMIT 1";
+  return (await rows(sql, [connectorInstanceId])).length > 0;
+}
+
 const RETRYABLE = `(
   (expires_at <= ? AND NOT EXISTS (
     SELECT 1 FROM run_history rh WHERE rh.run_id = manual_import_sets.run_id

@@ -11,7 +11,9 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
+import { importsShareOnePosition } from "../runtime/import-position.ts";
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -22,6 +24,7 @@ import {
   cleanExpiredManualUploadStaging,
   cleanRetryableManualImportSets,
 } from "../server/routes/ref-manual-upload-draft-connection.ts";
+import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
 import { systemScope } from "../server/person-scope.ts";
@@ -1462,6 +1465,247 @@ test("an older export imports despite a saved incremental checkpoint", async () 
     assert.equal(getDb().prepare("SELECT state_json FROM connector_state WHERE connector_instance_id = ? AND stream = 'activities'").get(id)?.state_json, checkpoint);
   }, { connectorPathResolver: () => process.env.PDPP_REPRO_STRAVA_ENTRYPOINT ??
     fileURLToPath(import.meta.resolve("@pdpp/polyfill-connectors/connectors/strava")) });
+});
+
+// A file-only source whose records name a parent record. Its stand-in connector knows a chat again by the lines two
+// exports share, and only from the position it saved: the writers of a chat change, and two chats can have the same ones.
+const CHAT_MEMORY_CONNECTOR = `
+import { createHash } from "node:crypto";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const at = new Date().toISOString();
+process.stdin.once("data", (line) => {
+  const start = JSON.parse(line);
+  const dir = process.env.WHATSAPP_EXPORT_DIR;
+  appendFileSync(new URL("starts.jsonl", import.meta.url), JSON.stringify({ mode: start.collection_mode, state: start.state ?? null }) + "\\n");
+  const chats = structuredClone(start.state?.messages?.chats ?? []);
+  let sent = 0;
+  let broken = false;
+  for (const file of readdirSync(dir)) {
+    const lines = readFileSync(join(dir, file), "utf8").split("\\n").filter(Boolean);
+    const writers = [...new Set(lines.map((text) => text.split("] ")[1].split(":")[0]))].sort().join();
+    let chat = chats.find((known) => known.lines.some((text) => lines.includes(text)));
+    if (!chat) {
+      const same = chats.filter((known) => known.writers === writers).length;
+      chat = { id: createHash("sha256").update(writers + (same || "")).digest("hex").slice(0, 12), lines: [], writers };
+      chats.push(chat);
+    }
+    chat.lines = [...new Set([...chat.lines, ...lines])];
+    send({ type: "RECORD", stream: "chats", key: chat.id, data: { id: chat.id, title: file }, emitted_at: at });
+    for (const text of lines) {
+      const id = chat.id + createHash("sha256").update(text).digest("hex").slice(0, 12);
+      send({ type: "RECORD", stream: "messages", key: id, data: { id, chat_id: chat.id, content: text, sent_at: at }, emitted_at: at });
+      sent += 1;
+      broken ||= text.includes("the file breaks off here");
+      if (broken) break;
+    }
+  }
+  send({ type: "STATE", stream: "messages", cursor: { chats } });
+  send({ type: "DONE", status: broken ? "failed" : "succeeded", records_emitted: sent + 1, ...(broken ? { error: { code: "stand_in_failed", message: "broken", retryable: false } } : {}) });
+  process.stdin.pause();
+  process.exitCode = broken ? 1 : 0;
+});
+`;
+
+type ChatManifest = {
+  setup: Record<string, unknown>;
+  streams: { name: string; relationships?: unknown[]; semantics: string }[];
+};
+
+/** One source of chat exports on the real server. `change` edits its manifest before it is registered. */
+async function withChatSource(
+  fn: (source: {
+    asUrl: string;
+    chats: () => { messages: string[] }[];
+    connectionId: () => string;
+    importChat: (name: string, lines: readonly string[], expected?: "completed" | "failed") => Promise<void>;
+    readAgain: () => Promise<void>;
+    position: () => string | null;
+    starts: () => { mode: string; state: Record<string, unknown> | null }[];
+  }) => Promise<void>,
+  change: (manifest: ChatManifest) => void = () => undefined
+): Promise<void> {
+  let connectorPath = "";
+  await withServer(
+    async ({ asUrl, tmp }) => {
+      connectorPath = process.env.PDPP_REPRO_WHATSAPP_ENTRYPOINT ?? join(tmp, "chat-memory.mjs");
+      await fsPromises.writeFile(join(tmp, "chat-memory.mjs"), CHAT_MEMORY_CONNECTOR);
+      const manifest = structuredClone(loadManifest("whatsapp")) as ChatManifest;
+      for (const stream of manifest.streams) stream.semantics = "mutable_state";
+      change(manifest);
+      const registered = await fetchJson(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201, registered.text);
+      const cookie = await login(asUrl);
+      let id = "";
+      const live = (stream: string) =>
+        (getDb()
+          .prepare("SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = 0 ORDER BY id")
+          .all(id, stream) as { record_json: string }[]).map((row) => JSON.parse(row.record_json) as Record<string, string>);
+      await fn({
+        asUrl,
+        chats: () => {
+          const messages = live("messages");
+          return live("chats").map((chat) => ({
+            messages: messages.filter((message) => message.chat_id === chat.id).map((message) => message.content!.split(": ").at(-1)!).sort(),
+          }));
+        },
+        connectionId: () => id,
+        importChat: async (name, lines, expected = "completed") => {
+          const upload = await createDraft(asUrl, cookie, "whatsapp", `WhatsApp Chat - ${name}.txt`, lines.join("\n"), id ? { connectionId: id } : {});
+          assert.equal(upload.status, 201, upload.text);
+          const { batch_id, connection_id } = asBody(upload.body);
+          id ||= requireConnectionId(connection_id);
+          await runTimelineImport(asUrl, cookie, id, expected, batch_id);
+        },
+        position: () =>
+          (getDb().prepare("SELECT state_json FROM connector_state WHERE connector_instance_id = ? AND stream = 'messages'").get(id) as
+            | { state_json: string }
+            | undefined)?.state_json ?? null,
+        readAgain: async () => {
+          await runTimelineImport(asUrl, cookie, id, "completed");
+        },
+        starts: () =>
+          readFileSync(join(tmp, "starts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { mode: string; state: Record<string, unknown> | null }),
+      });
+    },
+    { connectorPathResolver: () => connectorPath }
+  );
+}
+
+const chatLine = (day: number, writer: string, text: string) => `[6/${day}/24, 9:15:22 AM] ${writer}: ${text}`;
+const GROUP = [
+  chatLine(20, "Ana", "Shall we walk on Sunday"),
+  chatLine(21, "Ben", "Yes, from the old bridge"),
+  chatLine(22, "Ana", "Bring the blue map"),
+  chatLine(23, "Ben", "And some bread"),
+];
+const GROUP_LATER = [...GROUP, chatLine(24, "Cleo", "I am new here"), chatLine(25, "Ana", "Welcome Cleo")];
+const textsOf = (lines: readonly string[]) => lines.map((line) => line.split(": ").at(-1)!).sort();
+
+test("a newer export of a group in which one more person wrote adds only its new messages", async () => {
+  await withChatSource(async ({ chats, importChat }) => {
+    await importChat("Walks", GROUP);
+    await importChat("Walks later", GROUP_LATER);
+    assert.deepEqual(chats(), [{ messages: textsOf(GROUP_LATER) }]);
+    // An older export after the newer one takes nothing away.
+    await importChat("Walks older", GROUP.slice(0, 3));
+    assert.deepEqual(chats(), [{ messages: textsOf(GROUP_LATER) }]);
+  });
+});
+
+test("two chats with the same writers, imported one after the other, stay two chats", async () => {
+  await withChatSource(async ({ chats, importChat }) => {
+    const other = [
+      chatLine(20, "Ana", "The invoice is ready"),
+      chatLine(21, "Ben", "Thanks, I will pay it"),
+      chatLine(22, "Ana", "No hurry at all"),
+      chatLine(23, "Ben", "Done this morning"),
+    ];
+    await importChat("Walks", GROUP);
+    await importChat("Invoices", other);
+    const byFirst = (a: { messages: string[] }, b: { messages: string[] }) => a.messages[0]!.localeCompare(b.messages[0]!);
+    assert.deepEqual(chats().sort(byFirst), [{ messages: textsOf(GROUP) }, { messages: textsOf(other) }].sort(byFirst));
+  });
+});
+
+test("reading the files again teaches a source imported before which chat is which", async () => {
+  await withChatSource(async ({ chats, connectionId, importChat, position, readAgain }) => {
+    await importChat("Walks", GROUP);
+    // Earlier versions saved no position for an import.
+    getDb().prepare("DELETE FROM connector_state WHERE connector_instance_id = ?").run(connectionId());
+    await readAgain();
+    assert.ok(position());
+    await importChat("Walks later", GROUP_LATER);
+    assert.deepEqual(chats(), [{ messages: textsOf(GROUP_LATER) }]);
+  });
+});
+
+const withStandInOnly = { skip: process.env.PDPP_REPRO_WHATSAPP_ENTRYPOINT ? "reads what the stand-in connector was given" : false };
+
+test("an import that fails half-way leaves the position where the last good import put it", withStandInOnly, async () => {
+  await withChatSource(async ({ chats, importChat, position, starts }) => {
+    await importChat("Walks", GROUP);
+    const saved = position();
+    assert.ok(saved);
+    const cut = [...GROUP_LATER.slice(0, 5), chatLine(25, "Dora", "the file breaks off here"), chatLine(26, "Ana", "Never stored")];
+    await importChat("Walks cut", cut, "failed");
+    assert.equal(position(), saved);
+    await importChat("Walks later", GROUP_LATER);
+    assert.deepEqual(starts().map(({ mode, state }) => [mode, state?.messages ? JSON.stringify(state.messages) : null]), [
+      ["full_refresh", null],
+      ["full_refresh", saved],
+      ["full_refresh", saved],
+    ]);
+    assert.equal(chats().length, 1);
+  });
+});
+
+test("an import into a source whose records were all deleted starts as the first one did", withStandInOnly, async () => {
+  await withChatSource(async ({ connectionId, importChat, starts }) => {
+    await importChat("Walks", GROUP);
+    getDb().prepare("UPDATE records SET deleted = TRUE WHERE connector_instance_id = ?").run(connectionId());
+    await importChat("Walks", GROUP);
+    assert.deepEqual(starts().map(({ state }) => state?.messages ?? null), [null, null]);
+  });
+});
+
+for (const [what, change, schedule] of [
+  ["also signs in", (manifest: ChatManifest) => {
+    manifest.setup.credential_capture = {
+      fields: [{ env: ["STAND_IN_KEY"], label: "Key", name: "secret", required: true, secret: true, type: "password" }],
+      kind: "api_key", label: "Key", required: false,
+    };
+  }, false],
+  ["may skip by date, because its records never change", (manifest: ChatManifest) => {
+    manifest.streams.find(({ name }) => name === "messages")!.semantics = "append_only";
+  }, false],
+  ["syncs on a schedule", () => undefined, true],
+] as const) {
+  test(`an import neither sends nor replaces the position of a source that ${what}`, withStandInOnly, async () => {
+    await withChatSource(async ({ connectionId, importChat, position, starts }) => {
+      await importChat("Walks", GROUP);
+      const own = JSON.stringify({ chats: [], own: "sync" });
+      getDb().prepare(`INSERT INTO connector_state(connector_id, connector_instance_id, stream, state_json)
+        VALUES ('whatsapp', ?, 'messages', ?) ON CONFLICT(connector_instance_id, stream)
+        DO UPDATE SET state_json = excluded.state_json`).run(connectionId(), own);
+      if (schedule) await seedEnabledSchedule(createSqliteSchedulerStore(), "whatsapp", connectionId());
+      await importChat("Walks later", GROUP_LATER);
+      assert.equal(starts().at(-1)?.state?.messages ?? null, null);
+      assert.equal(position(), own);
+    }, change);
+  });
+}
+
+test("only a source that nothing but imports can move keeps one position for its imports", () => {
+  const manifest = {
+    runtime_requirements: { bindings: { filesystem: { required: true }, network: { required: false } } },
+    setup: { modality: "manual_or_upload" },
+    streams: [
+      { name: "chats", semantics: "mutable_state" },
+      { name: "messages", relationships: [{ name: "chat" }], semantics: "mutable_state" },
+    ],
+  };
+  const withBindings = (bindings: object) => ({ ...manifest, runtime_requirements: { bindings } });
+  assert.equal(importsShareOnePosition(manifest), true);
+  for (const [why, other] of Object.entries({
+    "opens a browser": withBindings({ browser: { required: false } }),
+    "needs the network": withBindings({ network: { required: true } }),
+    "needs the network, without saying more": withBindings({ network: {} }),
+    "is set up in another way": { ...manifest, setup: { modality: "browser_session" } },
+    "has no record that names a parent": { ...manifest, streams: manifest.streams.slice(0, 1) },
+    "has a stream that only grows": {
+      ...manifest,
+      streams: [...manifest.streams, { name: "calls", semantics: "append_only" }],
+    },
+    "declares no streams": { ...manifest, streams: undefined },
+  })) {
+    assert.equal(importsShareOnePosition(other), false, why);
+  }
 });
 
 const fitbitEntrypoint = process.env.PDPP_REPRO_FITBIT_ENTRYPOINT;
