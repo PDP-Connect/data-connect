@@ -489,6 +489,13 @@ test("1.5 filterFreshPressureRows keeps each row by its OWN freshness, not by re
   assert.equal((freshRow as RecoveryGapRow & Record<string, unknown>).record_key, "fresh-row");
 });
 
+test("1.5 pressure stamped while the clock ran ahead is not fresh once the clock is right", () => {
+  const ahead = new Date(NOW_MS + 24 * 60 * 60 * 1000).toISOString();
+  const rows = [gapRow({ last_attempt_at: ahead, reason: "upstream_pressure" })];
+  assert.equal(filterFreshPressureRows(rows, NOW_MS).length, 0);
+  assert.equal(hasFreshPressureEvidence(rows, NOW_MS), false);
+});
+
 // ── task 2.6: owner-only admission diagnostics ────────────────────────────────
 //
 // summarizeRecoveryAdmissionDiagnostics re-derives the same resolveRecoveryAdmission

@@ -2346,11 +2346,12 @@ export function createConnectorInstallService(options: {
           priorActiveRecord: record,
           rootMoves,
         });
-        markConnectorLifecycleUninstalled(dataDir, connectorId);
-        crashPoint("connector-uninstall:after-marker");
         const staged: Array<{ original: string; moved: string }> = [];
         let restoreActiveRecord = false;
         try {
+          // Inside the undo: on a full disk the marker can be created and not written.
+          markConnectorLifecycleUninstalled(dataDir, connectorId);
+          crashPoint("connector-uninstall:after-marker");
           for (const move of rootMoves) {
             assertNoSymlinkBelowDataDir(dataDir, move.original);
             renameSync(move.original, move.moved);

@@ -665,6 +665,9 @@ async function writeUploadBodyToPath(
   // Attached before any write -- see the doc comment above for why this
   // ordering is load-bearing, not stylistic.
   const settled = finished(out);
+  // The disk can fill while the loop below waits for the network. The awaits
+  // further down still see the error; this only keeps it from being unhandled.
+  settled.catch(() => undefined);
   let doneCleanly = false;
   try {
     const writeChunk = async (raw: Buffer | Uint8Array | string) => {
@@ -674,6 +677,10 @@ async function writeUploadBodyToPath(
         throw manualUploadTooLargeError(maxFileBytes);
       }
       hash.update(chunk);
+      // A stream that failed between two chunks never drains, so stop here.
+      if (out.errored) {
+        throw out.errored;
+      }
       if (!out.write(chunk)) {
         await once(out, "drain");
       }

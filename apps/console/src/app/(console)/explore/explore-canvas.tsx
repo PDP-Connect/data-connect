@@ -191,6 +191,7 @@ import {
 import { useExploreNow } from "./explore-clock.tsx";
 import { recordTimeValue } from "./record-calendar-day.ts";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
+import { randomId } from "../lib/random-id.ts";
 import "./explore-page.css";
 
 const PHONE_FILTERS_QUERY = "(max-width: 860px)";
@@ -2887,7 +2888,7 @@ function SavedViewTabsState({ allHref, currentHref, onNavigate, storageKey }: Sa
     for (const listener of savedViewListeners) listener();
   }, [storageKey]);
   const onSave = useCallback(
-    (name: string) => persist(addSavedView(views, { href: currentHref, id: crypto.randomUUID(), name })),
+    (name: string) => persist(addSavedView(views, { href: currentHref, id: randomId(), name })),
     [persist, views, currentHref]
   );
   const active = activeSavedView(views, currentHref);

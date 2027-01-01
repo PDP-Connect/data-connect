@@ -80,8 +80,8 @@ services:
       NEKO_WEBRTC_ICESERVERS: ${NEKO_WEBRTC_ICESERVERS:-[]}
       PDPP_NEKO_CDP_PROXY_PORT: "9223"
     ports:
-      - "${NEKO_WEBRTC_PORT:-59000}:59000/tcp"
-      - "${NEKO_WEBRTC_PORT:-59000}:59000/udp"
+      - "${NEKO_WEBRTC_PORT:-59000}:${NEKO_WEBRTC_PORT:-59000}/tcp"
+      - "${NEKO_WEBRTC_PORT:-59000}:${NEKO_WEBRTC_PORT:-59000}/udp"
     healthcheck:
       test:
         [

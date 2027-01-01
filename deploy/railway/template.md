@@ -32,7 +32,7 @@ Choose the image reference by intent:
   manifest as that release's own version tag. This is what a template should
   name when operators deployed from it should track releases.
 - `ghcr.io/pdp-connect/data-connect/core:<version-tag>` — a concrete immutable tag
-  (for example `core:1.5.1`). Pin one, never a moving tag, when a given template
+  (for example `core:<version>`). Pin one, never a moving tag, when a given template
   revision must be byte-for-byte reproducible. Manual diagnostic images use
   `core:dispatch-sha-<rev>` and are separate from the release channel.
 

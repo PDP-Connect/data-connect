@@ -230,6 +230,30 @@ test("manual-upload-terminal-redteam-0810 #1: a write-stream ENOSPC mid-upload d
     const body2 = (await resp.json().catch(() => null)) as { error?: { code?: string } } | null;
     assert.ok(body2?.error?.code, `expected a typed error envelope, got: ${JSON.stringify(body2)}`);
 
+    // The disk can also fill while the server waits for the next part of a
+    // slow upload. That must neither stop the process nor hang the request.
+    const slowBody = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(new Uint8Array(4096));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        controller.enqueue(new Uint8Array(4096));
+        controller.close();
+      },
+    });
+    const slowResp = await fetch(url, {
+      body: slowBody,
+      duplex: "half",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/vnd.pdpp.manual-upload",
+        Cookie: cookie,
+      },
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+    } as RequestInit);
+    assert.ok(slowResp.status >= 400 && slowResp.status < 600, `slow upload: expected an error, got ${slowResp.status}`);
+    assert.ok(server.isAlive(), "a write error between two parts of an upload must not stop the server");
+
     // The real blast-radius proof: the SAME still-alive process serves a
     // completely unrelated, well-formed second request normally.
     const secondUpload = [
