@@ -742,7 +742,7 @@ test("the button word in ChatGPT’s step 3 is the approval page’s button word
     serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
   });
   const step = [...new JSDOM(html).window.document.querySelectorAll("ol.rr-g-steps li")][2]?.textContent;
-  assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
+  assert.ok(step?.endsWith(`tick “This is what I want to share.”, then press “${approvalLabels.allow}”.`));
 });
 
 test("only ChatGPT carries the help note", () => {

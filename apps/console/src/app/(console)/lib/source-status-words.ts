@@ -26,6 +26,7 @@ import { connectorReinstallWords, isConnectorNotInstalled, REPAIR_LABEL } from "
 import { projectSourceActionability } from "./source-actionability.ts";
 import { sourceRecordCount } from "./source-record-count.ts";
 import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
+import { START_AFTER_RESTART } from "../settings/desktop-settings-words.ts";
 
 /**
  * Why an archived source is on the list. Archived is only ever a recovered fragment: a data source that was removed
@@ -1438,6 +1439,7 @@ export const firstSyncWords = {
   importAgain: "Import another file",
   emptyImport: "No records were found in this file.",
   chooseDifferentFile: "Choose a different file",
+  onlyWhileRunning: `It can do that only while your computer is awake and DataConnect is running. ${START_AFTER_RESTART}`,
   importUpdate: "To add more, import another export. Older and newer exports both work.",
   resume: "Resume sync",
   setUpAgain: "Set up again",

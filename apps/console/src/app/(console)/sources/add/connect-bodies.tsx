@@ -126,7 +126,7 @@ export function SignInConnectBody({
                 content: (
                   <>
                     {capture?.required ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
-                    <p className="rr-g-second">{signInCopy.lead(name)}</p>
+                    <p className="rr-g-second">{capture?.required ? signInCopy.leadAfterPassword(name) : signInCopy.lead(name)}</p>
                     <div>
                       <SubmitButton gate={signInGate(capture)}>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>

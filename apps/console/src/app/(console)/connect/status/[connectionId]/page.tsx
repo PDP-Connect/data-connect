@@ -32,6 +32,8 @@ import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { personMayChangeInstall } from "../../../settings/owner-sessions-data.ts";
+import { LaunchAtLoginOffer } from "../../../settings/launch-at-login-offer.tsx";
+import { hasValidDesktopWindowProofCookie } from "../../../lib/owner-credential-client.ts";
 import { flatConnectorError } from "../../../lib/sync-cause.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
@@ -232,10 +234,11 @@ export default async function ConnectionSetupStatusPage({
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
+  const mayChangeInstall = await personMayChangeInstall();
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
     manualStart,
-    viewerMayUpdate: await personMayChangeInstall(),
+    viewerMayUpdate: mayChangeInstall,
     now: new Date(),
     language: await readPersonLanguage(),
     zone: await readPersonZone(),
@@ -243,6 +246,8 @@ export default async function ConnectionSetupStatusPage({
     apps,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
+  // Only an admin in the desktop app's own window can change how this computer starts DataConnect.
+  const asksLaunchAtLogin = outcome.syncsWhileRunning === true && mayChangeInstall && (await hasValidDesktopWindowProofCookie());
   const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);
   const { connection_id: accountId, connector_id: connectorId } = status;
   async function retryAction() {
@@ -274,6 +279,7 @@ export default async function ConnectionSetupStatusPage({
         resumeAction={resumeConnectionAction}
         retryAction={retryAction}
         retryFailed={firstValue(query.retry) === "failed"}
+        afterNote={asksLaunchAtLogin ? <LaunchAtLoginOffer /> : null}
         below={<DeleteUnfinishedSetup holdsRecords={Boolean(outcome.collected?.length)} name={name} serviceName={serviceName} status={status} />}
       />
     </RecordroomShellWithPalette>

@@ -19,7 +19,7 @@ test("an address that is on reads On with where it works", () => {
   assert.equal(remoteAccessWords(state(onAt("https://a.example.test"))), "On · Works from the internet")
   assert.equal(
     remoteAccessWords(state(onAt("https://a.example.test", { reach: "tailnet", check: { vantage: "tailnet", streaming: false } }))),
-    "On · Works on your devices"
+    "On · Works on devices in your Tailscale network"
   )
 })
 test("a route being started reads Turning on", () => {

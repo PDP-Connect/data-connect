@@ -34,7 +34,7 @@ test("browser-session setup keeps one clear action and one way back", async () =
 	);
 	assert.equal(
 		signInCopy.lead("Gmail"),
-		"If Gmail asks you to sign in or enter a code, do it in the browser.",
+		"Press the button. Gmail’s own sign-in page opens here, inside DataConnect. Sign in there, not in another browser.",
 	);
 	assert.equal(
 		signInCopy.storage("Gmail", "desktop"),

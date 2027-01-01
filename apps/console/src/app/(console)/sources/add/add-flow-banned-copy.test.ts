@@ -134,7 +134,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   const render = (props: Parameters<typeof SignInConnectBody>[0]) => visibleText(renderToStaticMarkup(createElement(SignInConnectBody, props))).replace(/\s+/g, " ");
   const optional = { checkboxName: "remember_sign_in_details", fields: signInFields, required: false };
   const fresh = render({ canConnect: true, capture: optional, service: service({ tier: "development" }) });
-  assert.match(fresh, /If Amazon asks you to sign in or enter a code, do it in the browser\./);
+  assert.match(fresh, /Press the button\. Amazon’s own sign-in page opens here, inside DataConnect\. Sign in there, not in another browser\./);
   assert.match(fresh, /Amazon is new in DataConnect\. It has not been tried with many accounts yet\./);
   assert.match(fresh, /Save my sign-in so DataConnect can sign in again without me/);
   assert.doesNotMatch(fresh, /Name for this account|Amazon password/);

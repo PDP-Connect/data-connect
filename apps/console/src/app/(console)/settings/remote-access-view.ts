@@ -58,7 +58,9 @@ export const CHOOSE_A_WAY = "Choose a way";
 export const RECOMMENDED = "Recommended";
 export const OTHER_WAYS = "Other ways";
 export const WORKS_FROM_INTERNET = "Works from the internet";
-export const WORKS_ON_DEVICES = "Works on your devices";
+export const WORKS_ON_DEVICES = "Works on devices in your Tailscale network";
+/** Under the address once remote access is on. */
+export const ON_YOUR_PHONE = "On your phone, open this address in the browser and sign in with your DataConnect password. Send it to yourself, for example in a note or a message.";
 export const WORKS_ON_NETWORK = "Works on this network";
 export const INTERNET_NOT_CONFIRMED = "Checked from this computer, not from the internet";
 export const STILL_GETTING_READY = "DataConnect is still getting ready. Try again in a moment.";

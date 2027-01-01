@@ -44,6 +44,7 @@ import { DATACONNECT_NOT_RUNNING, publicError } from "./reachability-errors.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { type GivenAnswer, StepCard } from "./remote-access-step-card.tsx";
 import {
+  ON_YOUR_PHONE,
   answerFor,
   CHECK_AGAIN,
   COPY_DETAILS,
@@ -595,6 +596,7 @@ export function RemoteAccessSetting({
               {view.changed ? <p className="rr-g-text-body">{view.changed}</p> : null}
               <span className="rr-g-text-small text-muted-foreground">Your address</span>
               <CopyAddress address={view.address} />
+              <p className="rr-g-text-body text-muted-foreground">{ON_YOUR_PHONE}</p>
               {turnOffButton}
             </div>
           </section>
