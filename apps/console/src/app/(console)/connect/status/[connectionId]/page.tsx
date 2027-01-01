@@ -2,15 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
-import {
-  canonicalConnectorKey,
-  manualUploadSetupFromManifest,
-  staticSecretCredentialCaptureFromManifest,
-} from "pdpp-reference-implementation/connection-setup-plan";
-import { Row } from "../../../components/row.tsx";
-import { loadOptionalExtra } from "../../../lib/saved-extra.ts";
-import { folderLinkWords } from "../../../sources/add/connect-copy.ts";
+import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { Row } from "../../../components/row.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
@@ -30,8 +24,10 @@ import { getArrivedSoFar, getRunProgress } from "../../../lib/run-progress.ts";
 import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
+import { loadOptionalExtra } from "../../../lib/saved-extra.ts";
 import { readServerData } from "../../../lib/server-read.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
+import { folderLinkWords } from "../../../sources/add/connect-copy.ts";
 import { dataHome } from "../../../sources/add/data-home.ts";
 import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
