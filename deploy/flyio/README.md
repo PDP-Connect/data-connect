@@ -84,14 +84,15 @@ secret again, and without the key the stored sign-ins cannot be opened.
 fly secrets import --app "$APP" < "$APP.env"
 ```
 
-Use the one-time setup token in the Core logs at `https://$APP.fly.dev/setup`
+Setting the key restarts the server, and each start makes a new setup token. Use
+the last `setupToken` in the Core logs at `https://$APP.fly.dev/setup`
 and choose an owner password. For scripted deployments, set
 `PDPP_OWNER_PASSWORD` as a Fly secret before launch; that explicit value skips
 the wizard.
 
 `:latest` moves only when a release succeeds and always resolves to the same
 image as that release's version tag. To pin a deployment, substitute an
-immutable release tag such as `core:1.5.1`; the rollback command below takes
+immutable release tag, `core:<version>`; the rollback command below takes
 the same form. Manual diagnostic images use `core:dispatch-sha-<rev>` and are
 not release-channel pins.
 
@@ -123,7 +124,7 @@ fly logs --app "$APP"
 
 This is the honest Fly equivalent to the Railway button today: one command that
 creates the app, provisions Postgres, and deploys the Core runtime. Then give the
-server its key, as after the first path. Use the one-time setup token from `fly logs` to choose the owner password at `/setup`.
+server its key, as after the first path. Use the last setup token in `fly logs` to choose the owner password at `/setup`.
 
 If `fly launch --from` cannot read the config path in your local flyctl version,
 clone the repository and run the same command from the checkout without the
@@ -206,6 +207,8 @@ URL are filled. An owner password is optional.
 
 ## Verification
 
+Run the `pnpm` command below from a clone of this repository, after `pnpm install`.
+
 After completing `/setup`, set `OWNER_PASSWORD` in your shell to the password
 chosen in the wizard, then run:
 
@@ -213,7 +216,7 @@ chosen in the wizard, then run:
 ORIGIN="https://$APP.fly.dev"
 
 curl -fsS "$ORIGIN/.well-known/oauth-authorization-server" | jq .
-curl -sv "$ORIGIN/dashboard" 2>&1 | grep -i location
+curl -sI "$ORIGIN/" | grep -i '^location'   # must name /owner/login
 
 pnpm run railway:mcp-query-smoke \
   --origin "$ORIGIN" \
