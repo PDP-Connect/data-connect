@@ -105,7 +105,7 @@ test("a new import offers the file first even when its source accepts a folder",
 });
 
 const field: CredentialFieldSpec = {
-  autocomplete: null, helpText: "Save the recovery value.", label: "Recovery value", name: "recovery",
+  autocomplete: null, helpText: "Open the source.\nSave the recovery value.", label: "Recovery value", name: "recovery",
   placeholder: null, required: true, secret: true, type: "password",
 };
 const inventedMethods = {
@@ -192,6 +192,22 @@ test("guidance and file selection resume after reload without persisting the rec
   assert.equal(mounted.container.querySelector<HTMLInputElement>("#upload-detail-recovery")?.value, "");
   assert.doesNotMatch(dom.window.location.href + JSON.stringify(dom.window.sessionStorage) + JSON.stringify(dom.window.localStorage),
     new RegExp(secret));
+});
+
+test("a value whose words are one line is asked for with the file, after the steps that explain it", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=key");
+  const short = { ...field, helpText: "The value you saved." };
+  const { container, close } = await mount(undefined, inventedMethods, { fields: [short] });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(container.textContent, /Step 1.*Prepare the archive/);
+  assert.equal(container.querySelector("#upload-detail-recovery"), null);
+  await click(container, "Next");
+  assert.match(container.textContent, /Step 2.*Backup file.*The value you saved\..*Stored encrypted/);
+  assert.doesNotMatch(container.textContent, /again/);
+  await chooseFile(container, new File(["backup"], "backup.db"));
+  assert.equal(button(container, "Import").disabled, true);
+  await input(container, "upload-detail-recovery", "private");
+  assert.equal(button(container, "Import").disabled, false);
 });
 
 const accepted = {

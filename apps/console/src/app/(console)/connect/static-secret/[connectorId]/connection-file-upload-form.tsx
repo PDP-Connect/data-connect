@@ -239,13 +239,17 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const folderIntent = setup.folder_selection && (staged ? folderUpload : Boolean(current && !replacing));
   const computerStep = folderIntent && state !== "invalid" && step === "computer" && computer;
   const initialForm = !upload || (replacing && !unfinished);
-  const fileStepNumber = Number(Boolean(primary)) + methods.primary.length + 1;
-  const firstStep = primary ? "key" : methods.primary.length ? 0 : "file";
-  const formStep = step === "computer" || step === "folder" || (typeof step === "number" && !methods.primary[step]) ?
+  // A value is asked for at or after the step that explains it. A field whose own words are written as lines is such a
+  // step by itself. Any other value is asked for with the file, after every step.
+  const ownKeyStep = Boolean(primary) && (!methods.primary.length || fields.some((field) => field.helpText?.trim().includes("\n")));
+  const fileStepNumber = Number(ownKeyStep) + methods.primary.length + 1;
+  const firstStep = ownKeyStep ? "key" : methods.primary.length ? 0 : "file";
+  const formStep = step === "computer" || step === "folder" || (step === "key" && !ownKeyStep) ||
+    (typeof step === "number" && !methods.primary[step]) ?
     firstStep : step ?? firstStep;
   const selectedMethod = initialForm && typeof formStep === "number" ? methods.primary[formStep] : undefined;
   const showFirstStep = initialForm && formStep === firstStep;
-  const keyStep = Boolean(initialForm && primary && formStep === "key");
+  const keyStep = Boolean(initialForm && ownKeyStep && formStep === "key");
   const sourceHref = transfer.connection ? "/data-sources/" + encodeURIComponent(transfer.connection) : "/data-sources";
   const showCapture = initialForm && !folderIntent;
   const correction = correctCurrent && !unfinished ? current : upload;
@@ -649,6 +653,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                 <>
                   <p>Choose {fallbackPrimary} again, then the folder. Your earlier import stays available.</p>
                   {fileChooser(true)}
+                  {fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
                   <UploadFields fields={fields} values={values} change={valueChange} />
                 </>
               ) : null}
@@ -739,12 +744,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
               </section>
             ) : selectedMethod && typeof formStep === "number" ? (
               <section className="rr-g-stack">
-                <StepHeading label={selectedMethod.label} number={formStep + Number(Boolean(primary)) + 1} />
+                <StepHeading label={selectedMethod.label} number={formStep + Number(ownKeyStep) + 1} />
                 <Paragraphs text={selectedMethod.detail} />
                 <MethodLink method={selectedMethod} />
                 <div className="rr-g-form__submit">
                   <Button onClick={() => goTo(formStep + 1 < methods.primary.length ? formStep + 1 : "file")} size="large">Next</Button>
-                  {formStep > 0 || primary ? <Button onClick={() => goTo(formStep > 0 ? formStep - 1 : "key")} tone="link">Back</Button> : null}
+                  {formStep > 0 || ownKeyStep ? <Button onClick={() => goTo(formStep > 0 ? formStep - 1 : "key")} tone="link">Back</Button> : null}
                 </div>
                 <p className="rr-g-second">This page keeps your place.</p>
                 {formStep === firstStep ? skipImport() : null}
@@ -767,8 +772,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                   {fileChooser()}
                   {primary && !confirmedKey ? (
                     <>
-                      <p>Enter your {singleField ? primary.label.toLowerCase() : "details"} again. This page doesn’t keep {singleField ? "it" : "them"} until you import.</p>
+                      {ownKeyStep || state === "uploading"
+                        ? <p>Enter your {singleField ? primary.label.toLowerCase() : "details"} again. This page doesn’t keep {singleField ? "it" : "them"} until you import.</p>
+                        : fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
                       <UploadFields fields={fields} values={values} change={valueChange} />
+                      {ownKeyStep ? null : <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>}
                     </>
                   ) : null}
                   <div><Button disabled={!fileAllowed || !haveDetails || transfer.busy} size="large" tone={fileAllowed ? "filled" : "outlined"} type="submit">{state === "uploading" && fileAllowed ? "Go on" : "Import"}</Button></div>
