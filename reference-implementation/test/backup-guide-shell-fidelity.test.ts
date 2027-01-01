@@ -150,3 +150,49 @@ test("the Compose secret helper refuses and never prints an unsafe kept Postgres
     }
   });
 });
+
+const hostedGuides = (["flyio", "railway"] as const).map((host) => [
+  host,
+  readFileSync(new URL(`../../deploy/${host}/README.md`, import.meta.url), "utf8").split("\n## Rollback")[1]!,
+] as const);
+
+test("the Fly.io and Railway guides mark the restored database before the server starts on it", () => {
+  const starts = { flyio: "fly deploy ", railway: "Restore the backup of the volume of `core`, and click **Deploy**" };
+  for (const [host, goingBack] of hostedGuides) {
+    const mark = goingBack.indexOf("mark-storage-restored.ts");
+    const start = goingBack.indexOf(starts[host]);
+    assert.ok(mark > 0 && start > 0, host);
+    assert.ok(mark < start, `${host}: the server starts first`);
+  }
+});
+
+test("the command of the Fly.io guide uses the database address under either name", () => {
+  const block = [...hostedGuides[0]![1].matchAll(/```sh\n([\s\S]*?)```/g)]
+    .map((m) => m[1]!)
+    .find((candidate) => candidate.includes("mark-storage-restored.ts"))!;
+  // Runs what Fly would run on the machine; node only prints the address it was given.
+  const driver = `
+fly() {
+  [ "$1 $2" = "machine run" ] || return 0
+  while [ "$1" != -- ]; do shift; done
+  shift
+  PATH="$STAND_INS:$PATH" "$@"
+}
+`;
+  const dir = mkdtempSync(join(tmpdir(), "fly-guide-test-"));
+  try {
+    writeFileSync(join(dir, "node"), "#!/bin/sh\nprintf '%s\\n' \"$PDPP_DATABASE_URL\" \"$3\"\n", { mode: 0o755 });
+    for (const [names, used] of [
+      [{ DATABASE_URL: "postgres://fly" }, "postgres://fly"],
+      [{ DATABASE_URL: "postgres://fly", PDPP_DATABASE_URL: "postgres://own" }, "postgres://own"],
+    ] as const) {
+      const script = `${driver}\n${block.replace("<prior-version>", "0.10.0")}`;
+      const env = { PATH: process.env.PATH, APP: "demo", STAND_INS: dir, ...names };
+      const run = spawnSync("sh", ["-c", script], { encoding: "utf8", env });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, `${used}\nreference-implementation/scripts/mark-storage-restored.ts\n`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

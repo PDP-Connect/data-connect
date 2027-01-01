@@ -11,7 +11,7 @@ pub(crate) use startup::load_startup_secrets;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -1826,10 +1826,14 @@ fn load_or_create_secret_with_store_inner(
         Err(error) => Some(error),
     };
 
-    if path
-        .try_exists()
-        .map_err(|error| format!("Could not inspect the {label} file: {error}"))?
-    {
+    // An earlier version could leave the file without one byte when the disk was full while the key
+    // was first made. Such a file holds no key. A file that holds anything is read or refused.
+    let file_length = match fs::metadata(path) {
+        Ok(metadata) => Some(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("Could not inspect the {label} file: {error}")),
+    };
+    if file_length.is_some_and(|length| length > 0) {
         let credential = read_secret(path, label)?;
         if keyring_error.is_none() && store.save(&credential).is_ok() {
             log::info!("{label} store: OS keychain");
@@ -1844,23 +1848,14 @@ fn load_or_create_secret_with_store_inner(
             return Err(message.to_string());
         }
     }
+    if file_length == Some(0) {
+        fs::remove_file(path)
+            .map_err(|error| format!("Could not remove the empty {label} file: {error}"))?;
+    }
 
     let mut bytes = [0u8; GENERATED_SECRET_BYTES];
     getrandom::fill(&mut bytes).map_err(|error| format!("Failed to generate {label}: {error}"))?;
     let credential = URL_SAFE_NO_PAD.encode(bytes);
-
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create {label} directory: {error}"))?;
-    }
-
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
 
     if keyring_error.is_none() && store.save(&credential).is_ok() {
         log::info!("{label} store: OS keychain");
@@ -1868,20 +1863,37 @@ fn load_or_create_secret_with_store_inner(
     }
 
     log_fallback_store(label, keyring_error.as_deref());
-    match options.open(path) {
-        Ok(mut file) => {
-            file.write_all(credential.as_bytes())
-                .map_err(|error| format!("Failed to write {label}: {error}"))?;
-            file.sync_all()
-                .map_err(|error| format!("Failed to persist {label}: {error}"))?;
-            #[cfg(unix)]
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|error| format!("Failed to protect {label}: {error}"))?;
-            Ok(credential)
-        }
+    match write_key_file(path, &credential, KeyFile::New) {
+        Ok(()) => Ok(credential),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_secret(path, label),
-        Err(error) => Err(format!("Failed to create {label}: {error}")),
+        Err(error) => Err(format!("Failed to write {label}: {error}")),
     }
+}
+
+enum KeyFile {
+    /// Fails with `AlreadyExists` when the file is there.
+    New,
+    Replace,
+}
+
+/// Writes the key in full to a file beside `path` and then gives that file its name, so a full disk
+/// or a stop leaves the file that was there, or none, and never an empty one. Only its owner can
+/// read it.
+fn write_key_file(path: &Path, credential: &str, kind: KeyFile) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    // tempfile makes the file with mode 0600 on Unix and removes it when a step below fails.
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(credential.as_bytes())?;
+    file.as_file().sync_all()?;
+    match kind {
+        KeyFile::New => file.persist_noclobber(path)?,
+        KeyFile::Replace => file.persist(path)?,
+    };
+    // The new name survives a power loss only when the folder is saved too.
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 fn save_owner_credential_with_store(
@@ -1906,16 +1918,8 @@ fn save_owner_credential_with_store(
 }
 
 fn write_owner_credential_file(path: &Path, credential: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("Failed to create owner credential directory: {error}"))?;
-    }
-    fs::write(path, credential)
-        .map_err(|error| format!("Failed to write owner credential: {error}"))?;
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .map_err(|error| format!("Failed to protect owner credential: {error}"))?;
-    Ok(())
+    write_key_file(path, credential, KeyFile::Replace)
+        .map_err(|error| format!("Failed to write owner credential: {error}"))
 }
 
 fn log_fallback_store(label: &str, keyring_error: Option<&str>) {
@@ -3014,6 +3018,134 @@ mod tests {
             CREDENTIAL_ENCRYPTION_KEY_MISSING_FOR_SEALED_CREDENTIALS
         );
         assert!(!key_path.exists());
+    }
+
+    /// Runs only in the child process of the test below, where no file can grow.
+    #[cfg(unix)]
+    #[test]
+    fn make_a_key_while_no_file_can_grow() {
+        let Ok(directory) = std::env::var("KEY_FILE_TEST_DIRECTORY") else {
+            return;
+        };
+        let path = Path::new(&directory).join("owner-credential");
+        load_or_create_owner_credential_with_store(&path, &mut MockKeyring::default())
+            .expect_err("a key that was not saved must not be used");
+        assert_eq!(
+            fs::read_dir(&directory).expect("key directory").count(),
+            0,
+            "a failed write leaves no file"
+        );
+    }
+
+    /// `ulimit -f 0` fails every write to a file after the file was made, as a full disk does.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_is_made_at_the_next_start_when_the_first_write_failed() {
+        let directory = tempdir().expect("temp directory");
+        let child = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().expect("test program"))
+            .args(["--exact", "owner_credential::tests::make_a_key_while_no_file_can_grow"])
+            .env("KEY_FILE_TEST_DIRECTORY", directory.path())
+            .output()
+            .expect("child test");
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{output}");
+        assert!(output.contains("1 passed"), "{output}");
+
+        let path = directory.path().join("owner-credential");
+        let key = load_or_create_owner_credential_with_store(&path, &mut MockKeyring::default())
+            .expect("the next start makes the key");
+        assert_eq!(fs::read_to_string(&path).expect("key file"), key);
+    }
+
+    #[test]
+    fn an_empty_key_file_counts_as_no_key_when_nothing_is_locked_with_it() {
+        let directory = tempdir().expect("temp directory");
+        let database_path = directory.path().join("pdpp.sqlite");
+        let owner_path = directory.path().join("owner-credential");
+        let database_key_path = directory.path().join("database-encryption-key");
+        let credential_key_path = directory.path().join("credential-encryption-key");
+        for path in [&owner_path, &database_key_path, &credential_key_path] {
+            fs::write(path, "").expect("empty key file");
+        }
+        let mut store = MockKeyring::default();
+
+        let keys = [
+            load_or_create_owner_credential_with_store(&owner_path, &mut store)
+                .expect("owner credential"),
+            load_or_create_database_encryption_key_with_store(
+                &database_key_path,
+                &database_path,
+                &mut store,
+            )
+            .expect("database key"),
+            load_or_create_credential_encryption_key_with_store(
+                &credential_key_path,
+                &database_path,
+                &mut store,
+            )
+            .expect("credential key"),
+        ];
+
+        for (path, key) in [&owner_path, &database_key_path, &credential_key_path]
+            .into_iter()
+            .zip(&keys)
+        {
+            assert_eq!(&fs::read_to_string(path).expect("key file"), key);
+            #[cfg(unix)]
+            assert_eq!(
+                fs::metadata(path).expect("key file").permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_key_file_is_kept_and_no_key_is_made_when_stored_data_needs_the_old_one() {
+        for available in [false, true] {
+            let directory = tempdir().expect("temp directory");
+            let database_path = directory.path().join("pdpp.sqlite");
+            fs::write(&database_path, [0u8; 16]).expect("encrypted database marker");
+            let database_key_path = directory.path().join("database-encryption-key");
+            let credential_key_path = directory.path().join("credential-encryption-key");
+            fs::write(&database_key_path, "").expect("empty key file");
+            fs::write(&credential_key_path, "").expect("empty key file");
+            let mut store = MockKeyring { value: None, available };
+
+            let error = load_or_create_database_encryption_key_with_store(
+                &database_key_path,
+                &database_path,
+                &mut store,
+            )
+            .expect_err("the vault needs its own key");
+            assert!(matches!(error, DatabaseKeyError::Missing(_)), "{error}");
+            let error = load_or_create_credential_encryption_key_with_store(
+                &credential_key_path,
+                &database_path,
+                &mut store,
+            )
+            .expect_err("the saved sign-ins need their own key");
+            assert_eq!(error, CREDENTIAL_ENCRYPTION_KEY_MISSING_FOR_SEALED_CREDENTIALS);
+
+            assert_eq!(store.value, None, "no key was made");
+            for path in [&database_key_path, &credential_key_path] {
+                assert_eq!(fs::read(path).expect("key file"), b"");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_file_that_holds_anything_is_never_replaced() {
+        for content in [" \n", "half-a-k"] {
+            let directory = tempdir().expect("temp directory");
+            let path = directory.path().join("owner-credential");
+            fs::write(&path, content).expect("key file");
+
+            let _ = load_or_create_owner_credential_with_store(&path, &mut MockKeyring::default());
+
+            assert_eq!(fs::read_to_string(&path).expect("key file"), content);
+        }
     }
 
     #[test]
