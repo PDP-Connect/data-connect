@@ -827,3 +827,33 @@ test("a long native folder wait offers a computer only when the source has those
   assert.match(container.textContent, /40:00 so far/);
   assert.doesNotMatch(container.textContent, /use a computer/i);
 });
+
+test("an account name lost on an intermediate reload is asked for on the file step", async (t) => {
+  dom.window.history.replaceState(null,"","/?import_step=instructions-0");
+  const mounted=await mount("Invented",inventedMethods,{fields:[field]});
+  t.after(async()=>{await mounted.close();dom.window.history.replaceState(null,"","/");});
+  await click(mounted.container,"Next");
+  assert.ok(mounted.container.querySelector("#connection-upload-name"));
+  await input(mounted.container,"connection-upload-name","Work again");
+  assert.equal(mounted.container.querySelector<HTMLInputElement>("#connection-upload-name")?.value,"Work again");
+});
+
+test("a phone with share failure can still copy the computer link", async (t) => {
+  t.mock.method(globalThis,"fetch",async()=>reply(accepted,accepted));
+  const nav=globalThis.navigator, oldShare=Object.getOwnPropertyDescriptor(nav,"share"), oldClipboard=Object.getOwnPropertyDescriptor(nav,"clipboard");
+  const copied:string[]=[];
+  Object.defineProperty(nav,"share",{configurable:true,value:async()=>{throw Error("share failed");}});
+  Object.defineProperty(nav,"clipboard",{configurable:true,value:{writeText:async(value:string)=>{copied.push(value);}}});
+  t.after(()=>{
+    if(oldShare)Object.defineProperty(nav,"share",oldShare);else Reflect.deleteProperty(nav,"share");
+    if(oldClipboard)Object.defineProperty(nav,"clipboard",oldClipboard);else Reflect.deleteProperty(nav,"clipboard");
+  });
+  dom.window.history.replaceState(null,"","/?import_step=folder");
+  const mounted=await mount(undefined,inventedMethods,{connectionId:"invented-source"});
+  t.after(async()=>{await mounted.close();dom.window.history.replaceState(null,"","/");});
+  await click(mounted.container,"Use a computer instead");
+  await click(mounted.container,"Share the link");
+  await click(mounted.container,"Copy the link");
+  assert.equal(copied.length,1);
+  assert.match(copied[0]!,/connection_id=invented-source&import_step=folder/);
+});
