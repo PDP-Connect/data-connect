@@ -262,6 +262,22 @@ test("while data is added the page counts what has arrived, and shows no count i
   dom.window.history.replaceState(null, "", "/");
 });
 
+test("the file step names every accepted file that the source's words leave out", async () => {
+  for (const [names, endings, words, said] of [
+    [["notes.db", "notes.bak"], [], "Copy notes.db from the device.", "The file is named notes.db or notes.bak."],
+    [[], [".db"], "Open sample.dbx and export.", "The file name ends in .db."],
+    [["notes.db"], [".zip"], "Copy notes.db.", "The file is named notes.db, or its name ends in .zip."],
+    [["notes.db"], [".zip"], "Copy notes.db, or the .zip.", null],
+  ] as const) {
+    dom.window.history.replaceState(null, "", "/?import_step=file");
+    const { container, close } = await mount(undefined, { accepted_file_names: [...names], accepted_file_extensions: [...endings], help_text: words });
+    assert.equal(/The file (is named|name ends in)[^]*?\.(?=Choose|$)/u.test(container.textContent), said !== null, words);
+    if (said) assert.ok(container.textContent.includes(said), words);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
+});
+
 test("the count is not asked for again after three failures in a row", async (t) => {
   const reading = { id: "file", state: "ready", run_id: "failing", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
   let reads = 0;

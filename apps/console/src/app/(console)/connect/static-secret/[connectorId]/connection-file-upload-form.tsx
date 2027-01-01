@@ -141,6 +141,12 @@ function ComputerInstructions({ method, address, share, back }: { method: Method
   );
 }
 
+/** Whether the words give this name or ending on its own, not as a piece of a longer one. */
+function namesFile(words: string | null | undefined, name: string): boolean {
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return new RegExp(`(?<![\\w.-])${literal}(?![\\w-]|\\.\\w)`, "iu").test(words ?? "");
+}
+
 type ImportFormProps = {
   /** The source's own page links to the folder step. */
   readonly linkedFromSource?: boolean;
@@ -458,15 +464,15 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     );
   }
 
-  /** What the connector says about the file, and the name to look for when those words leave it out. */
+  /** What the connector says about the file, and the names to look for when those words leave one out. */
   function fileWords() {
-    const names = setup.accepted_file_names.length ? setup.accepted_file_names : setup.accepted_file_extensions;
-    const said = !names.length || names.some((name) => setup.help_text?.includes(name));
+    const { accepted_file_names: names, accepted_file_extensions: endings } = setup;
+    const said = [...names, ...endings].every((name) => namesFile(setup.help_text, name));
+    const parts = [names.length ? "is named " + names.join(" or ") : null, endings.length ? "ends in " + endings.join(" or ") : null].filter(Boolean);
     return (
       <>
         <Paragraphs text={setup.help_text} />
-        {said ? null : <p className="[overflow-wrap:anywhere]">{setup.accepted_file_names.length ? "The file is named " : "The file name ends in "}
-          {names.join(" or ")}.</p>}
+        {said ? null : <p className="[overflow-wrap:anywhere]">{names.length ? "The file " + parts.join(", or its name ") : "The file name " + parts[0]}.</p>}
       </>
     );
   }
