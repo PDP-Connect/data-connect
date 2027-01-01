@@ -224,7 +224,8 @@ import {
   newestListSql,
   sortInstantSql,
 } from "./sqlite-newest-indexes.ts";
-import { createStorageBackend } from "./storage-backend.ts";
+import { type ReadTurn, startReadTurn, visitInTurns } from "./read-turns.ts";
+import { type AggregationRow, createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
   currentStorageGeneration,
@@ -4702,8 +4703,8 @@ function sqliteRecordOrder(
  *   - Cursor-based seek is applied in SQL; no result is materialized for
  *     rows before the cursor.
  *   - Request-side filters (compiledFilters) are kept in JS per the spec;
- *     the streaming loop yields up to `limit + 1` post-filter visible rows,
- *     reading in batches of `sqlBatchSize` from the driver iterator.
+ *     a filtered list is read in short turns, with other requests in between,
+ *     until it has `limit + 1` post-filter visible rows.
  *
  * Returns `{rows, hasMore}` where `rows` is at most `limit` post-filter
  * visible rows in SQL-sort-order, already carrying `rawData` + `sortPosition`
@@ -4711,109 +4712,90 @@ function sqliteRecordOrder(
  */
 
 /**
- * In-memory fallback used when a stream's `cursor_field` is not SQL-safe.
- * Loads the visible connector/stream records with access-control pushdown in
- * SQL (WHERE only; no ORDER BY / LIMIT), then sorts and seeks in JS using
- * `compareLogicalPositions`.
- *
- * Trade-offs vs the SQL path:
- *   - Memory: one pass over all visible records for the stream; acceptable for
- *     the reference but not for very large streams. The registration-time
- *     guardrail + manifest repairs are expected to keep this path rare.
- *   - Correctness: exact parity with the old JS comparator, including
- *     `localeCompare` on plain strings, which is what the SQL path bails on.
+ * Reads the visible records in the order of a unique key, in short turns, and
+ * keeps the first `limit + 1` after the cursor in the order of `compare`. It
+ * serves the orders that a turn cannot take up again at a position:
+ *   - a `cursor_field` that is not SQL-safe. `compareLogicalPositions` orders
+ *     these, with `localeCompare` on plain strings;
+ *   - a filtered list whose order no index holds. SQL would sort the whole
+ *     stream again for each turn. `sqliteRecordOrder(...).compare` gives the
+ *     same order as SQL.
+ * `undated` limits the read to the records of a dated list that have no date.
  */
-function fetchVisibleRecordRowsInMemory({
-  connectorInstanceId,
-  browseText,
-  stream,
-  effective,
-  manifestStream,
-  manifestStreams,
-  compiledFilters = [],
-  cursorPosition,
-  limit,
-  order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
-  // Access-control pushdown: keep the same WHERE shape the SQL path uses, just
-  // without ORDER BY / LIMIT / cursor-seek.
-  const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const whereBinds = [connectorInstanceId, stream];
-  appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
+async function fetchVisibleRecordRowsInMemory(
+  {
+    connectorInstanceId, browseText, stream, effective, manifestStream, manifestStreams, compiledFilters = [],
+    cursorPosition, keyOrder = false, limit,
+  }: FetchVisibleRecordsArgs,
+  compare: (left: LogicalPosition, right: LogicalPosition) => number,
+  undated: { list: NewestList; name: string } | null = null
+): Promise<VisibleRecordPage> {
+  const key = undated ? "id" : "record_key";
+  const { whereBinds, whereParts } = sqliteRecordPageScope(
+    connectorInstanceId, stream, { ...effective, timeConstraint: null }, undated?.list
+  );
+  if (undated) whereParts.push(`${sortInstantSql(undated.list.field)} IS NULL`);
+  // These conditions can pass over many records in a row, so the turn sees such a record too, without its data.
+  const shownParts: string[] = [];
+  const shownBinds: BindValue[] = [];
+  appendSqliteGrantVisibilityClauses(shownParts, shownBinds, { ...effective, resources: null });
+  if (browseText) appendSqliteBrowsePredicate(shownParts, shownBinds, manifestStream, manifestStreams);
+  const shownJson = shownParts.length ? `CASE WHEN ${shownParts.join(" AND ")} THEN record_json END` : "record_json";
 
-  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-
+  // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources;
+  // intentionally no LIMIT: the order needs the full visible set.
   const sql = `
-    SELECT record_key, record_json, emitted_at
-    FROM records
-    WHERE ${whereParts.join(" AND ")}
+    SELECT record_key, emitted_at, ${key} AS read_key, ${shownJson} AS record_json
+    FROM records${undated ? ` INDEXED BY ${undated.name}` : ""}
+    WHERE ${whereParts.join(" AND ")} AND ${key} >= ?
+    ORDER BY ${key}
   `;
-
-  // REVIEWED-DYNAMIC: in-memory fallback for streams whose cursor_field is
-  // not SQL-safe; WHERE clause varies with grant time_range / resources;
-  // intentionally no LIMIT — JS sort/seek needs the full visible set.
-  const visible: VisibleRecordRow[] = [];
-  for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow>(sql, whereBinds)) {
-    const rawData = parseStoredRecordData(row.record_json);
-    if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-      continue;
+  interface KeyedRow {
+    emitted_at: string;
+    read_key: number | string;
+    record_json: string | null;
+    record_key: string;
+  }
+  const first: VisibleRecordRow[] = [];
+  let scanned = 0;
+  await visitInTurns<KeyedRow, number | string>(
+    (last) => iterateDynamicSqlAcknowledged<KeyedRow>(sql, [...shownBinds, ...whereBinds, last ?? (undated ? 0 : "")]),
+    (row) => row.read_key,
+    (row) => {
+      if (row.record_json === null) return;
+      const rawData = parseStoredRecordData(row.record_json);
+      if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) return;
+      scanned += 1;
+      const sortPosition = keyOrder
+        ? { cursor_value: null, primary_key: [row.record_key] }
+        : buildRecordSortPosition(rawData, row.record_key, manifestStream);
+      if (cursorPosition && compare(sortPosition, cursorPosition) <= 0) return;
+      const lastKept = first[limit];
+      if (lastKept && compare(sortPosition, lastKept.sortPosition) >= 0) return;
+      let at = 0;
+      for (let end = first.length; at < end; ) {
+        const middle = (at + end) >> 1;
+        const kept = first[middle];
+        if (kept && compare(kept.sortPosition, sortPosition) <= 0) at = middle + 1;
+        else end = middle;
+      }
+      first.splice(at, 0, { emitted_at: row.emitted_at, rawData, record_key: row.record_key, sortPosition });
+      if (first.length > limit + 1) first.pop();
     }
-    visible.push({
-      emitted_at: row.emitted_at,
-      rawData,
-      record_key: row.record_key,
-      sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
-    });
-  }
-
-  visible.sort((left, right) => compareLogicalPositions(left.sortPosition, right.sortPosition, manifestStream, order));
-
-  const afterCursor = cursorPosition
-    ? visible.filter((row) => compareLogicalPositions(row.sortPosition, cursorPosition, manifestStream, order) > 0)
-    : visible;
-
-  const hasMore = afterCursor.length > limit;
-  const rows = hasMore ? afterCursor.slice(0, limit) : afterCursor;
-  return { hasMore, rows, scanned: visible.length };
+  );
+  return { hasMore: first.length > limit, rows: first.slice(0, limit), scanned };
 }
 
-interface PaginatedSqlParts {
-  orderByParts: string[];
-  seekBinds: BindValue[];
-  seekSql: string;
-  selectParts: string[];
-  /** The date key the order and the seek name as `sort_at`; undefined when the stream does not sort by a date. */
-  sortAtSql: string | undefined;
-  whereBinds: BindValue[];
-  whereParts: string[];
+interface VisibleRecordPage {
+  hasMore: boolean;
+  rows: VisibleRecordRow[];
+  scanned: number;
 }
 
-function buildPaginatedSqlParts(
-  connectorInstanceId: string,
-  stream: string,
-  manifestStream: ManifestStream | null | undefined,
-  effective: EffectiveReadScope,
-  cursorPosition: Required<LogicalPosition> | null,
-  order: PageOrder,
-  keyOrder = false
-): PaginatedSqlParts {
-  const ordering = sqliteRecordOrder(manifestStream, order, keyOrder);
-  const selectParts = ["record_key", "record_json", "emitted_at"];
-
-  const { whereBinds, whereParts } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
-
-  let seekSql = "";
-  const seekBinds: BindValue[] = [];
-  if (cursorPosition) {
-    const seek = ordering.seek(cursorPosition);
-    seekSql = seek.sql;
-    seekBinds.push(...seek.binds);
-  }
-
-  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, sortAtSql: ordering.sortAtSql, whereBinds, whereParts };
-}
-
-function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope, newest?: NewestList) {
+function sqliteRecordPageScope(
+  connectorInstanceId: string, stream: string, effective: Omit<EffectiveReadScope, "eligibilityFields" | "fields">,
+  newest?: NewestList
+) {
   const whereParts = newest ? [newestListSql(newest)] : ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
   const whereBinds: BindValue[] = newest ? [] : [connectorInstanceId, stream];
   appendSqliteGrantVisibilityClauses(whereParts, whereBinds, effective);
@@ -4826,6 +4808,8 @@ function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effe
  * own index; the undated group always comes last.
  */
 interface SqlitePagePass {
+  /** No index holds this pass's order: SQLite sorts all its rows before the first one. */
+  sortsAll?: true;
   orderByParts: string[];
   rowOf(row: StoredRecordRow & { has_event_time?: number; placement_at?: string | null }, rawData: RecordData): VisibleRecordRow;
   seekBinds: BindValue[];
@@ -4899,9 +4883,10 @@ function newestPasses(
       [asSqliteBindValue(at), ...seek.binds]
     ));
   }
-  passes.push(cursorPosition && at === null
+  const undated = cursorPosition && at === null
     ? pass(primaryKey, `AND ${sortAt} IS NULL ${seek.sql}`, seek.binds)
-    : pass(primaryKey, `AND ${sortAt} IS NULL`, []));
+    : pass(primaryKey, `AND ${sortAt} IS NULL`, []);
+  passes.push({ ...undated, sortsAll: true });
   return passes;
 }
 
@@ -4939,7 +4924,7 @@ function sqliteOptionalRead(
   throw unboundedOptionalList();
 }
 
-function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+async function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): Promise<VisibleRecordPage> {
   const { browsePlacement, connectorInstanceId, keyOrder, manifestStream, stream } = args;
   const field = manifestStream?.cursor_field;
   if (field && !(args.optionalRead || browsePlacement || keyOrder) && cursorFieldIsInstant(manifestStream)) {
@@ -4947,7 +4932,7 @@ function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boole
     const index = findNewestIndex(getDb(), list);
     if (index) {
       try {
-        return fetchVisibleRecordRowsPaginated(args, { list, name: index });
+        return await fetchVisibleRecordRowsPaginated(args, { list, name: index });
       } catch (error) {
         if (!isUnusableIndexError(error)) throw error;
         if (!loggedUnusableNewestIndex) {
@@ -4964,9 +4949,9 @@ function fetchVisibleRecordPage(args: FetchVisibleRecordsArgs): { hasMore: boole
 // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
 // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
 // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
-function fetchVisibleRecordRowsPaginated(
+async function fetchVisibleRecordRowsPaginated(
   args: FetchVisibleRecordsArgs, newest: { list: NewestList; name: string } | null
-): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
+): Promise<VisibleRecordPage> {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
     manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false, optionalRead,
@@ -4981,25 +4966,42 @@ function fetchVisibleRecordRowsPaginated(
   if (!(keyOrder || browsePlacement || sqlSupport.supported)) {
     if (optionalRead) throw unboundedOptionalList();
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
-    return fetchVisibleRecordRowsInMemory({
-      browseText: browseText === true,
-      compiledFilters,
-      connectorId,
-      connectorInstanceId,
-      cursorPosition,
-      effective,
-      limit,
-      manifestStream,
-      manifestStreams,
-      order,
-      stream,
-    });
+    return fetchVisibleRecordRowsInMemory(
+      args, (left, right) => compareLogicalPositions(left, right, manifestStream, order)
+    );
   }
 
-  const paginated = browsePlacement || newest
-    ? undefined
-    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
-  const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective, newest?.list);
+  // Request filters run in JS after SQL, and few records may match, so a filtered list is read in turns. An optional
+  // read is bounded already.
+  const inTurns = compiledFilters.length > 0 && !optionalRead;
+  const ordering = browsePlacement ? null : sqliteRecordOrder(manifestStream, order, keyOrder);
+  const passesFrom = (from: Required<LogicalPosition> | null): SqlitePagePass[] => {
+    if (!ordering) return placementPasses(from, order);
+    if (newest) return newestPasses(sortInstantSql(newest.list.field), manifestStream, from, order);
+    const seek = from ? ordering.seek(from) : { binds: [], sql: "" };
+    return [{
+      orderByParts: ordering.orderByParts,
+      rowOf: (row, rawData) => ({
+        emitted_at: row.emitted_at,
+        rawData,
+        record_key: row.record_key,
+        sortPosition: keyOrder ? { cursor_value: null, primary_key: [row.record_key] }
+          : buildRecordSortPosition(rawData, row.record_key, manifestStream),
+      }),
+      seekBinds: seek.binds,
+      seekSql: seek.sql,
+      selectParts: ["record_key", "record_json", "emitted_at"],
+    }];
+  };
+  const firstPasses = passesFrom(cursorPosition);
+  // An index holds the placed-time order, the key order and the order of a list with a newest-entries index.
+  if (inTurns && ordering && (effective.resources?.length || !(newest || keyOrder))) {
+    return fetchVisibleRecordRowsInMemory(args, ordering.compare);
+  }
+
+  const { whereBinds, whereParts } = sqliteRecordPageScope(
+    connectorInstanceId, stream, inTurns ? { resources: null, timeConstraint: null, timeConstraintField: null } : effective, newest?.list
+  );
   const exact = optionalRead?.exact;
   const index = exact?.index ?? newest?.name;
   // The route has already resolved the authorized connection. Both reads use the same indexed table and connection key.
@@ -5017,73 +5019,77 @@ function fetchVisibleRecordRowsPaginated(
     whereParts.push(match);
     whereBinds.push(exact.value);
   }
-  const passes: SqlitePagePass[] = paginated
-    ? [{
-        orderByParts: paginated.orderByParts,
-        rowOf: (row, rawData) => ({
-          emitted_at: row.emitted_at,
-          rawData,
-          record_key: row.record_key,
-          sortPosition: keyOrder ? { cursor_value: null, primary_key: [row.record_key] }
-            : buildRecordSortPosition(rawData, row.record_key, manifestStream),
-        }),
-        seekBinds: paginated.seekBinds,
-        seekSql: paginated.seekSql,
-        selectParts: paginated.selectParts,
-      }]
-    : newest
-      ? newestPasses(sortInstantSql(newest.list.field), manifestStream, cursorPosition ?? null, order)
-      : placementPasses(cursorPosition, order);
-
-  if (browseText) appendSqliteBrowsePredicate(whereParts, whereBinds, manifestStream, manifestStreams);
-
-  // --- SQL LIMIT strategy ---
-  // Request filters run in JS after SQL, so a fixed SQL window could end
-  // before the page fills and report has_more=false while matches remain.
-  // With request filters, read without a limit: iterate() streams rows and
-  // the loop stops after `limit + 1` matches. SQLite treats LIMIT -1 as none.
-  const hasRequestFilters = compiledFilters && compiledFilters.length > 0;
+  // In turns, SQL marks the records to show instead of passing over the others, so that a turn can end at any record.
+  const shownParts: string[] = [];
+  const shownBinds: BindValue[] = [];
+  if (inTurns) appendSqliteGrantVisibilityClauses(shownParts, shownBinds, effective);
+  if (browseText) {
+    const [parts, binds] = inTurns ? [shownParts, shownBinds] : [whereParts, whereBinds];
+    appendSqliteBrowsePredicate(parts, binds, manifestStream, manifestStreams);
+  }
 
   const collected: VisibleRecordRow[] = [];
   let scanned = 0;
 
-  for (const pass of passes) {
-    const columns = pass.selectParts.join(", ");
-    const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
-    checkRecordListDeadline(optionalRead?.deadline);
-    const visible = selectRecordRows(`${columns}${sortAt}`, whereParts.join(" AND "));
-    // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
-    const sql = `
+  /** Reads on from a position until the page is full, the list ends or the turn is over; then it gives the position. */
+  const readFrom = (passes: SqlitePagePass[], turn?: ReadTurn): Required<LogicalPosition> | null => {
+    for (const pass of passes) {
+      if (inTurns && pass.sortsAll) continue;
+      const columns = pass.selectParts.join(", ");
+      const sortAt = newest || !ordering?.sortAtSql ? "" : `, ${ordering.sortAtSql} AS sort_at`;
+      const shown = shownParts.length ? `, (${shownParts.join(" AND ")}) AS shown` : "";
+      checkRecordListDeadline(optionalRead?.deadline);
+      const visible = selectRecordRows(`${columns}${sortAt}${shown}`, whereParts.join(" AND "));
+      // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
+      const sql = `
       ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
       ${pass.seekSql}
       ORDER BY ${pass.orderByParts.join(", ")}
       LIMIT ?
     `;
-    const sqlLimit = hasRequestFilters ? -1 : limit + 1 - collected.length;
+      // With request filters a fixed SQL window could end before the page fills and report has_more=false while
+      // matches remain, so the loop stops after `limit + 1` matches instead. SQLite treats LIMIT -1 as none.
+      const sqlLimit = compiledFilters.length ? -1 : limit + 1 - collected.length;
 
-    // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
-    // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
-    for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow & { has_event_time?: number; placement_at?: string | null }>(
-      sql, [...whereBinds, ...pass.seekBinds, sqlLimit]
-    )) {
-      checkRecordListDeadline(optionalRead?.deadline);
-      scanned += 1;
-      const rawData = parseStoredRecordData(row.record_json);
-      if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-        continue;
-      }
-      collected.push(pass.rowOf(row, rawData));
-      if (collected.length > limit) {
-        break;
+      // REVIEWED-DYNAMIC: WHERE clause varies with grant time_range / resources
+      // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
+      for (const row of iterateDynamicSqlAcknowledged<
+        StoredRecordRow & { has_event_time?: number; placement_at?: string | null; shown?: number | null }
+      >(sql, [...shownBinds, ...whereBinds, ...pass.seekBinds, sqlLimit])) {
+        checkRecordListDeadline(optionalRead?.deadline);
+        scanned += 1;
+        const rawData = parseStoredRecordData(row.record_json);
+        const shows = row.shown === undefined || row.shown === 1;
+        if (shows && (!compiledFilters.length || passesRequestFilters(rawData, compiledFilters))) {
+          collected.push(pass.rowOf(row, rawData));
+          if (collected.length > limit) return null;
+        }
+        if (turn?.isOver()) return sqlPosition(pass.rowOf(row, rawData).sortPosition);
       }
     }
-    if (collected.length > limit) break;
+    return null;
+  };
+
+  const turn = inTurns ? startReadTurn() : undefined;
+  let position = readFrom(firstPasses, turn);
+  while (turn && position) {
+    await turn.next();
+    position = readFrom(passesFrom(position), turn);
   }
+  if (inTurns && newest && ordering && collected.length <= limit) {
+    const rest = await fetchVisibleRecordRowsInMemory({ ...args, limit: limit - collected.length }, ordering.compare, newest);
+    return { hasMore: rest.hasMore, rows: [...collected, ...rest.rows], scanned: scanned + rest.scanned };
+  }
+  return { hasMore: collected.length > limit, rows: collected.slice(0, limit), scanned };
+}
 
-  const hasMore = collected.length > limit;
-  const rows = hasMore ? collected.slice(0, limit) : collected;
-
-  return { hasMore, rows, scanned };
+/** A position as `json_extract` gives its values: true and false are 1 and 0, and an object or a list is its text. */
+function sqlPosition({ cursor_value, primary_key }: Required<LogicalPosition>): Required<LogicalPosition> {
+  const sqlValue = (value: unknown) => {
+    if (typeof value === "boolean") return Number(value);
+    return typeof value === "object" && value !== null ? JSON.stringify(value) : value;
+  };
+  return { cursor_value: sqlValue(cursor_value), primary_key: primary_key.map(sqlValue) };
 }
 
 function buildResponseRecord(
@@ -5836,7 +5842,7 @@ async function buildPagedRecordsPage({
   const deadline = recordListDeadline(requestParams);
   const optionalRead = deadline === undefined ? undefined : sqliteOptionalRead(deadline, effective, compiledFilters, manifestStream);
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
-  const { rows: pagedRows, hasMore } = fetchVisibleRecordPage({
+  const { rows: pagedRows, hasMore } = await fetchVisibleRecordPage({
     ...(optionalRead && { optionalRead }),
     browsePlacement,
     browseText: browseTextRequested(requestParams),
@@ -5886,25 +5892,16 @@ async function buildPagedRecordsPage({
   }
 
   checkRecordListDeadline(deadline);
-  const countOutcome = computeGradedRecordCount({
-    compiledFilters,
-    connectorInstanceId,
-    effective,
-    requestParams,
-    stream,
-  });
+  // One read serves the count and the window, so that both speak of the same records.
+  const visible = asksForWholeStream(requestParams)
+    ? await summarizeVisibleRecords({ compiledFilters, connectorInstanceId, consentTimeField, effective, stream })
+    : null;
+  const countOutcome = computeGradedRecordCount(requestParams, visible);
   if (countOutcome) {
     response.meta = mergeMetaCount(response.meta, countOutcome.count);
   }
 
-  const windowOutcome = computeRecordWindow({
-    compiledFilters,
-    connectorInstanceId,
-    consentTimeField,
-    effective,
-    requestParams,
-    stream,
-  });
+  const windowOutcome = computeRecordWindow(requestParams, visible);
   if (windowOutcome) {
     response.meta = mergeMetaWindow(response.meta, windowOutcome);
   }
@@ -6132,80 +6129,58 @@ export async function queryRecords(
  *       (#"Counts") and specs/reference-implementation-architecture/
  *       spec.md (#"Requested count is downgraded").
  */
-function computeGradedRecordCount({
-  requestParams,
-  connectorInstanceId,
-  stream,
-  effective,
-  compiledFilters,
-}: {
-  compiledFilters: readonly CompiledFilter[];
-  connectorInstanceId: string;
-  effective: EffectiveReadScope;
-  requestParams: RequestParams;
-  stream: string;
-}): { count: CountMeta } | null {
-  const requested = typeof requestParams.count === "string" ? requestParams.count : null;
-  if (!requested || requested === "none") {
-    return null;
-  }
+function computeGradedRecordCount(
+  requestParams: RequestParams, visible: VisibleRecordSummary | null
+): { count: CountMeta } | null {
+  const { count } = requestParams;
+  return visible && (count === "exact" || count === "estimated") ? { count: { kind: "exact", value: visible.total } } : null;
+}
 
-  const exactValue = countVisibleRecordsForStream({
-    compiledFilters,
-    connectorInstanceId,
-    effective,
-    stream,
-  });
+function asksForWholeStream({ count, window }: RequestParams): boolean {
+  return [count, window].some((grade) => typeof grade === "string" && grade !== "" && grade !== "none");
+}
 
-  if (requested === "exact" || requested === "estimated") {
-    return { count: { kind: "exact", value: exactValue } };
-  }
-
-  return null;
+interface VisibleRecordSummary {
+  /** The bounds of the stream's `consent_time_field`, when it has one and a record has a time in it. */
+  earliestMs: number | null;
+  latestMs: number | null;
+  total: number;
 }
 
 /**
- * Scan visible records under the same grant + filter set the list path
- * uses and return the visible count. Mirrors `aggregateRecords` count
- * semantics so the two surfaces stay in lock-step.
+ * Read the visible records of a stream on SQLite under the same grant + filter
+ * set the list path uses. Mirrors `aggregateRecords` count semantics so the two
+ * surfaces stay in lock-step. The PostgreSQL list path runs entirely through
+ * postgres-records.ts, which has its own count and window.
  */
-function countVisibleRecordsForStream({
+async function summarizeVisibleRecords({
   connectorInstanceId,
   stream,
   effective,
   compiledFilters,
+  consentTimeField,
 }: {
   compiledFilters: readonly CompiledFilter[];
   connectorInstanceId: string;
+  consentTimeField: string | null | undefined;
   effective: EffectiveReadScope;
   stream: string;
-}): number {
-  if (isPostgresStorageBackend()) {
-    // Postgres path falls back to scanning visible rows; postgres-records.js
-    // owns the storage-specific count helper. For now records.ts's count
-    // helper only handles the SQLite reference because the Postgres list
-    // path runs entirely through postgres-records.js.
-    return 0;
-  }
-  const rows = iterate<AggregateRecordRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
-    connectorInstanceId,
-    stream,
-  ]);
-  let visibleCount = 0;
-  for (const row of rows) {
+}): Promise<VisibleRecordSummary> {
+  const summary: VisibleRecordSummary = { earliestMs: null, latestMs: null, total: 0 };
+  await listRowsForAggregation(connectorInstanceId, stream, (row) => {
     const rawData = parseStoredRecordData(row.record_json);
-    if (effective.resources && !effective.resources.includes(row.record_key)) {
-      continue;
+    if (!isVisibleAggregateRow(row, rawData, effective, compiledFilters)) {
+      return;
     }
-    if (!passesTimeConstraint(rawData, effective.timeConstraint)) {
-      continue;
+    summary.total += 1;
+    const ms = consentTimeField ? recordWindowTime(rawData[consentTimeField]) : null;
+    if (ms === null) {
+      return;
     }
-    if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-      continue;
-    }
-    visibleCount += 1;
-  }
-  return visibleCount;
+    summary.earliestMs = Math.min(summary.earliestMs ?? ms, ms);
+    summary.latestMs = Math.max(summary.latestMs ?? ms, ms);
+  });
+  return summary;
 }
 
 /**
@@ -6260,7 +6235,7 @@ function recordWindowTime(value: unknown): number | null {
  *
  * The window describes the *whole filtered, grant-scoped corpus* — not the
  * paginated page — so `limit=1` still reports the full bounds. It reuses the
- * exact visible-row scan `countVisibleRecordsForStream` uses (same grant
+ * exact visible-row scan the graded count uses (same grant
  * resources, time-range, and compiled filters), so the two surfaces stay in
  * lock-step and we never duplicate grant/filter semantics on a divergent path.
  *
@@ -6282,65 +6257,12 @@ function recordWindowTime(value: unknown): number | null {
  * Spec: openspec/changes/complete-explorer-slvp-ideal/specs/
  *       reference-implementation-architecture/spec.md.
  */
-function computeRecordWindow({
-  requestParams,
-  connectorInstanceId,
-  stream,
-  effective,
-  compiledFilters,
-  consentTimeField,
-}: {
-  compiledFilters: readonly CompiledFilter[];
-  connectorInstanceId: string;
-  consentTimeField: string | null | undefined;
-  effective: EffectiveReadScope;
-  requestParams: RequestParams;
-  stream: string;
-}): WindowMeta | null {
+function computeRecordWindow(requestParams: RequestParams, visible: VisibleRecordSummary | null): WindowMeta | null {
   const requested = typeof requestParams.window === "string" ? requestParams.window : null;
-  if (!requested || requested === "none") {
+  if (!visible || !requested || requested === "none") {
     return null;
   }
-
-  if (isPostgresStorageBackend()) {
-    // The Postgres list path runs entirely through postgres-records.js, which
-    // owns its own (currently omitted) window computation. Guard here so a
-    // SQLite-only helper never silently returns a zero window under Postgres.
-    return null;
-  }
-
-  const rows = iterate<AggregateRecordRow>(referenceQueries.recordsAggregateIterateStreamRecordsForAggregation, [
-    connectorInstanceId,
-    stream,
-  ]);
-
-  let total = 0;
-  let earliestMs: number | null = null;
-  let latestMs: number | null = null;
-
-  for (const row of rows) {
-    const rawData = parseStoredRecordData(row.record_json);
-    if (!isVisibleAggregateRow(row, rawData, effective, compiledFilters)) {
-      continue;
-    }
-
-    total += 1;
-
-    if (!consentTimeField) {
-      continue;
-    }
-    const ms = recordWindowTime(rawData[consentTimeField]);
-    if (ms === null) {
-      continue;
-    }
-    if (earliestMs === null || ms < earliestMs) {
-      earliestMs = ms;
-    }
-    if (latestMs === null || ms > latestMs) {
-      latestMs = ms;
-    }
-  }
-
+  const { earliestMs, latestMs, total } = visible;
   const window: WindowMeta = { total };
   if (earliestMs !== null && latestMs !== null) {
     // Normalize to ISO 8601 UTC via the same `new Date(...)` parse the
@@ -6380,9 +6302,10 @@ function attachRequestWarningsToResponse(
   };
 }
 
-export function listRowsForAggregation(connectorInstanceId: string, stream: string) {
-  const backend = createStorageBackend();
-  return backend.listRowsForAggregation({ connectorInstanceId, stream });
+export function listRowsForAggregation(
+  connectorInstanceId: string, stream: string, visit: (row: AggregationRow) => void
+): Promise<void> {
+  return createStorageBackend().listRowsForAggregation({ connectorInstanceId, stream }, visit);
 }
 
 /** Given when the caller merges several connections: the part keeps every group and leaves the currency check to the caller. */
@@ -6575,8 +6498,6 @@ export async function aggregateRecords(
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream);
   const effective = buildEffectiveReadScope(streamGrant, {});
 
-  const rows = await listRowsForAggregation(connectorInstanceId, stream);
-
   const acc: LocalAggregateAccumulator = {
     bestComparable: null,
     bestValue: null,
@@ -6589,20 +6510,12 @@ export async function aggregateRecords(
   };
   const aggregateFieldSchema = aggregateRequest.field ? getFieldSchema(manifestStream, aggregateRequest.field) : null;
 
-  for (const row of rows) {
+  await listRowsForAggregation(connectorInstanceId, stream, (row) => {
     const rawData = parseStoredRecordData(row.record_json);
-    if (effective.resources && !effective.resources.includes(row.record_key)) {
-      continue;
+    if (isVisibleAggregateRow(row, rawData, effective, compiledFilters)) {
+      accumulateAggregateRow(acc, rawData, aggregateRequest, aggregateFieldSchema);
     }
-    if (!passesTimeConstraint(rawData, effective.timeConstraint)) {
-      continue;
-    }
-    if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
-      continue;
-    }
-
-    accumulateAggregateRow(acc, rawData, aggregateRequest, aggregateFieldSchema);
-  }
+  });
   if (!part) {
     rejectMixedCurrencies(acc.currencies, aggregateRequest.metric, aggregateFieldSchema, streamGrant);
   }

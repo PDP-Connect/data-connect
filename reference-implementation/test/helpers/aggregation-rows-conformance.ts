@@ -5,8 +5,7 @@
  * Aggregation-rows conformance harness.
  *
  * Pins the durable obligations of `listRowsForAggregation` — the internal
- * helper called by `aggregateRecords` to materialise the full row set for a
- * stream before the in-process aggregation pass. The invariants here are:
+ * helper through which `aggregateRecords` visits every row of a stream. The invariants here are:
  *
  *   1. Only non-deleted rows for the requested (connectorInstanceId, stream)
  *      pair are returned.
@@ -38,7 +37,7 @@
  *
  *   async listRows(connectorInstanceId, stream): Array<{record_key, record_json}>
  *     Call the REAL production `listRowsForAggregation(connectorInstanceId,
- *     stream)` function and return its output verbatim.
+ *     stream, visit)` function and return the rows it visits, in order.
  *
  * Constants
  * ---------

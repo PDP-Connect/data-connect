@@ -12,6 +12,7 @@
  */
 
 import type { StagedBlob } from "./stores/blob-pieces.ts";
+import { appReadSignal } from "./app-read-scope.ts";
 import { frozenSortField, orderedByGrant, RECORD_LIST_DEADLINE, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
@@ -54,6 +55,7 @@ import {
   withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
+import { startReadTurn } from "./read-turns.ts";
 import { postgresRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   assertExpansionInstanceAuthorized,
@@ -3387,6 +3389,7 @@ async function queryPostgresRecordPage({
     }
     const matches: PgRow[] = [];
     const keepMatches = (rows: PgRow[]) => {
+      stopWhenAppHasGone();
       for (const row of rows) {
         if (matches.length <= limit && clientFilter(row.record_json_text)) {
           matches.push(row);
@@ -3429,6 +3432,7 @@ async function queryPostgresRecordPage({
       await snapshot.query("SET LOCAL statement_timeout = DEFAULT");
     }
     const pageRows = await readPageRows(client, orderSql);
+    stopWhenAppHasGone();
     const counted =
       clientFilter && (wantsCount || wantsWindow)
         ? await narrowToClientFilterMatches(client, countWhere, countParams, clientFilter)
@@ -3442,6 +3446,7 @@ async function queryPostgresRecordPage({
       requestParams,
       stream,
     });
+    stopWhenAppHasGone();
     const window = await computePostgresRecordWindow({
       client,
       consentTimeField: manifestStream?.consent_time_field || null,
@@ -3653,7 +3658,7 @@ async function queryPostgresRecordList(
   // Snapshot the filter-only WHERE clause / params for the graded-count
   // query. The count MUST reflect matching visible rows BEFORE pagination
   // or the cursor — matching the SQLite semantics in
-  // `countVisibleRecordsForStream` — so the cursor narrowing below is
+  // `summarizeVisibleRecords` — so the cursor narrowing below is
   // intentionally excluded.
   const countWhere = where;
   const countParams = [...params];
@@ -4009,8 +4014,44 @@ function hasOlderSpelling(sortValue: unknown): boolean {
 /** A row's place in the list order: its sort value and primary key text. */
 type OrderPosition = Pick<PgRow, "cursor_value" | "primary_key_text">;
 
-/** Rows read per query while a client filter fills a page or counts matches. */
+/** Rows read per query while a client filter fills a page or counts matches, or an aggregate reads the stream. */
 const CLIENT_FILTER_SCAN_BATCH = 500;
+
+/**
+ * Ends a read between two of its statements when the app that asked has closed its request, so that its connection
+ * serves the next read. A statement that is already running ends first.
+ */
+function stopWhenAppHasGone(): void {
+  appReadSignal()?.throwIfAborted();
+}
+
+type KeyedRow = QueryResultRow & { record_key: string };
+
+/**
+ * Visits every row of one snapshot, a page at a time. `readPage` reads the first `limit` rows after the key `after`,
+ * in the order of `record_key`. Other requests get in between pages, and also within a page of large records. The
+ * read stops when the app that asked has gone.
+ */
+export function postgresVisitInPages<Row extends KeyedRow>(
+  readPage: (client: PoolClient, after: string | null, limit: number) => Promise<{ rows: Row[] }>,
+  visit: (row: Row) => void
+): Promise<void> {
+  return withPostgresSnapshotRead(async (client) => {
+    const turn = startReadTurn();
+    let after: string | null = null;
+    for (;;) {
+      const { rows }: { rows: Row[] } = await readPage(client, after, CLIENT_FILTER_SCAN_BATCH);
+      for (const row of rows) {
+        visit(row);
+        if (turn.isOver()) await turn.next();
+      }
+      const last = rows.at(-1);
+      if (rows.length < CLIENT_FILTER_SCAN_BATCH || !last) return;
+      after = last.record_key;
+      stopWhenAppHasGone();
+    }
+  });
+}
 
 /**
  * Narrow `where` to the client-filter matches, for the count and window
@@ -4026,6 +4067,7 @@ async function narrowToClientFilterMatches(
   const keys: string[] = [];
   let after: string | null = null;
   for (;;) {
+    stopWhenAppHasGone();
     const batchParams = [...params, after, CLIENT_FILTER_SCAN_BATCH];
     // Each keyset batch starts after the previous batch's terminal key.
     const batch = await client.query(
@@ -4128,7 +4170,7 @@ async function computePostgresRecordWindow({
  *
  * The count uses the filter-only WHERE clause (no cursor narrowing), so
  * the value reflects matching visible rows BEFORE pagination — matching
- * the SQLite semantics of `countVisibleRecordsForStream`.
+ * the SQLite semantics of `summarizeVisibleRecords` in records.ts.
  *
  * Spec: openspec/changes/canonicalize-public-read-contract design.md
  *       (#"Counts") and specs/reference-implementation-architecture/

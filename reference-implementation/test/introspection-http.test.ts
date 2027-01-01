@@ -8,6 +8,7 @@ import {
   authenticateIntrospectionCaller,
   basicIntrospectionAuthorization,
   createRemoteIntrospector,
+  IntrospectionUnavailableError,
 } from "../server/introspection-http.ts";
 
 const CREDENTIALS = { clientId: "pr89-rs-test", clientSecret: "pr89-rs-test-secret" };
@@ -290,9 +291,22 @@ test("remote introspection ignores unknown extension members when validating a p
   assert.equal(result.grant_package_id, "pkg_pr89");
 });
 
-test("remote introspection fails closed on transport, status, and JSON errors", async () => {
+test("remote introspection says that a token could not be checked, not that it is inactive", async () => {
+  const brokenOff = new ReadableStream({ start: (body) => body.error(new Error("connection lost")) });
   const failures: (typeof fetch)[] = [
     (() => Promise.reject(new Error("offline"))) as typeof fetch,
+    (() => Promise.resolve(new Response("{}", { status: 500 }))) as typeof fetch,
+    (() => Promise.resolve(new Response(JSON.stringify(validResponse()), { status: 503 }))) as typeof fetch,
+    (() => Promise.resolve(new Response(brokenOff, { status: 200 }))) as typeof fetch,
+  ];
+  for (const fetchImpl of failures) {
+    // biome-ignore lint/performance/noAwaitInLoops: Table rows are intentionally resolved in stable assertion order.
+    await assert.rejects(introspectorFor(validResponse(), fetchImpl)("tok_pr89"), IntrospectionUnavailableError);
+  }
+});
+
+test("remote introspection fails closed on refused and wrong answers", async () => {
+  const failures: (typeof fetch)[] = [
     (() => Promise.resolve(new Response("denied", { status: 401 }))) as typeof fetch,
     (() => Promise.resolve(new Response("not-json", { status: 200 }))) as typeof fetch,
   ];

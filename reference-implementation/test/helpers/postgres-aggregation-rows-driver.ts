@@ -64,17 +64,17 @@ export function createPostgresAggregationRowsDriver({ connectionString }: { conn
 
   return {
     /**
-     * Call the REAL production `listRowsForAggregation` and return its output
-     * as a plain array. The Postgres branch already returns an Array; wrapping
-     * with Array.from() is a no-op for arrays and keeps the driver interface
-     * symmetric with the SQLite driver (which wraps a Generator).
+     * Call the REAL production `listRowsForAggregation` and return the rows it
+     * visits, in order.
      *
      * @param {string} connectorInstanceId
      * @param {string} stream
      * @returns {Promise<Array<{record_key: string, record_json: string}>>}
      */
     async listRows(connectorInstanceId: string, stream: string) {
-      return Array.from(await listRowsForAggregation(connectorInstanceId, stream));
+      const rows: { record_json: string; record_key: string }[] = [];
+      await listRowsForAggregation(connectorInstanceId, stream, (row) => rows.push(row));
+      return rows;
     },
 
     /**

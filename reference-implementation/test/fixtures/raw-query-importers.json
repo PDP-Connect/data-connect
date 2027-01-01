@@ -151,7 +151,6 @@
     "server/search.ts#server/postgres-storage.ts:withPostgresTransaction": 1,
     "server/storage-backend.ts#lib/db.ts:iterate": 1,
     "server/storage-backend.ts#lib/db.ts:referenceQueries": 1,
-    "server/storage-backend.ts#server/postgres-storage.ts:postgresQuery": 1,
     "server/web-push-notifications.ts#lib/db.ts:allowUnboundedReadAcknowledged": 1,
     "server/web-push-notifications.ts#lib/db.ts:exec": 1,
     "server/web-push-notifications.ts#lib/db.ts:getOne": 1,

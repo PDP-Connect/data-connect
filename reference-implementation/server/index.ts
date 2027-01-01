@@ -339,6 +339,7 @@ import { registerInboxRoutes } from "./inbox.ts";
 import {
   authenticateIntrospectionCaller,
   createRemoteIntrospector,
+  IntrospectionUnavailableError,
   type IntrospectionCallerCredentials,
 } from "./introspection-http.ts";
 import {
@@ -2735,7 +2736,17 @@ async function requireTokenWithIntrospection(
     setProtectedResourceMetadataChallenge(res, { tokenRejected: false });
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
-  const info = await introspectOncePerScope(token, introspectToken);
+  let info: TokenInfo;
+  try {
+    info = await introspectOncePerScope(token, introspectToken);
+  } catch (error: unknown) {
+    if (!(error instanceof IntrospectionUnavailableError)) {
+      throw error;
+    }
+    // Nothing is known about the token, so nothing opens, and the caller is not told that its access ended.
+    res.setHeader("Retry-After", "5");
+    return pdppError(res, 503, "temporarily_unavailable", "The server could not check this access. Try again shortly.");
+  }
   if (info.active && info.pdpp_token_kind === "client" && req.params?.stream) {
     const requestedConnection = resolveRequestConnectionId(req.query ?? {}).connectionId;
     try {
@@ -8529,7 +8540,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     withRequestScope(request, reply, run) {
       const route = request.routeOptions.url;
       const dataRead = (request.method === "GET" || request.method === "HEAD") && route?.startsWith("/v1/") === true;
-      if (!isPostgresStorageBackend() || !(dataRead || route === "/mcp")) return run();
+      if (!(dataRead || route === "/mcp")) return run();
       const caller = new AbortController();
       // A finished answer closes too. Only a caller that left early ends the reads.
       const disconnect = () => { if (!reply.raw.writableFinished) caller.abort(); };
