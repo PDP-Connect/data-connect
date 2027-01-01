@@ -30,7 +30,7 @@ const setup: NonNullable<StaticSecretSetup["file_upload"]> = {
 };
 
 async function mount(askNameFor?: string, own: Partial<typeof setup> = {}, options: {
-  connectionId?: string; fields?: readonly CredentialFieldSpec[]; firstStepIntro?: React.ReactNode; fromComputerLink?: boolean;
+  connectionId?: string; fields?: readonly CredentialFieldSpec[]; firstStepIntro?: React.ReactNode; fromComputerLink?: boolean; linkedFromSource?: boolean;
 } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ConnectionFileUploadForm } = await import("./connection-file-upload-form.tsx");
@@ -39,7 +39,7 @@ async function mount(askNameFor?: string, own: Partial<typeof setup> = {}, optio
   const root = createRoot(container);
   await act(async () => root.render(
     <ConnectionFileUploadForm allowSkip askNameFor={askNameFor} connectionId={options.connectionId} connectorId="invented"
-      fields={options.fields ?? []} firstStepIntro={options.firstStepIntro} fromComputerLink={options.fromComputerLink ?? false} initialStep={readImportStep(new URL(dom.window.location.href).searchParams.get("import_step") ?? undefined)}
+      fields={options.fields ?? []} firstStepIntro={options.firstStepIntro} fromComputerLink={options.fromComputerLink ?? false} linkedFromSource={options.linkedFromSource ?? false} initialStep={readImportStep(new URL(dom.window.location.href).searchParams.get("import_step") ?? undefined)}
       setup={{ ...setup, ...own }} skip={() => undefined} skipDraft={() => undefined} sourceName="Invented" />,
   ));
   return { container, close: () => act(async () => { root.unmount(); container.remove(); }) };
@@ -228,13 +228,15 @@ test("a file name the connector already gives is not said twice", async (t) => {
 test("while the file is read the page says that the folder comes next and where to find it", async (t) => {
   const reading = { id: "file", state: "ready", run_id: "reading", checking_for_sign_in: false, files: [], primary_name: "backup.db", saved_at: 1 };
   t.mock.method(globalThis, "fetch", async () => Response.json({ upload: reading, current: null, earlier: [], stored_bytes: 1, status: "draft" }));
-  for (const [folder_selection, shown] of [[true, true], [false, false]] as const) {
+  // A source whose page has no link to the folder step is not said to have one.
+  for (const [folder_selection, linkedFromSource] of [[true, true], [true, false], [false, true]] as const) {
     dom.window.history.replaceState(null, "", "/?connection_id=invented-source");
-    const { container, close } = await mount(undefined, { ...inventedMethods, folder_selection }, { connectionId: "invented-source" });
+    const { container, close } = await mount(undefined, { ...inventedMethods, folder_selection }, { connectionId: "invented-source", linkedFromSource });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     assert.match(container.textContent, /Adding your data…You can close this page\./);
-    assert.equal(/Next: Add attachments.*when this part is done.*Data sources > Invented/.test(container.textContent), shown);
-    assert.equal(Boolean(container.querySelector('a[href="/data-sources/invented-source"]')), shown);
+    assert.equal(/Next: Add attachments.*when this part is done\./.test(container.textContent), folder_selection);
+    assert.equal(/You find it under Data sources > Invented\./.test(container.textContent), folder_selection && linkedFromSource);
+    assert.equal(Boolean(container.querySelector('a[href="/data-sources/invented-source"]')), folder_selection && linkedFromSource);
     await close();
   }
   dom.window.history.replaceState(null, "", "/");

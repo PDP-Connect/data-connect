@@ -80,6 +80,8 @@ export default async function StaticSecretConnectPage({
             displayName={displayNameParam}
             fields={fields.filter((field) => field.name !== setup.file_upload?.directory_field)}
             initialStep={readImportStep(firstValue(resolvedSearchParams.import_step))}
+            // Only a source whose key is an extra links to its folder step from its own page.
+            linkedFromSource={setup.credential_capture.required === false}
             setup={setup.file_upload}
             title={setup.credential_capture.label}
             skip={createStaticSecretConnectionAction}

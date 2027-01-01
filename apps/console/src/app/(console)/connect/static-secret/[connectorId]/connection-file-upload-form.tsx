@@ -142,6 +142,8 @@ function ComputerInstructions({ method, address, share, back }: { method: Method
 }
 
 type ImportFormProps = {
+  /** The source's own page links to the folder step. */
+  readonly linkedFromSource?: boolean;
   readonly allowSkip: boolean;
   readonly askNameFor?: string | undefined;
   readonly connectionId?: string | undefined;
@@ -166,7 +168,7 @@ export function ConnectionFileUploadForm({ fallback, setup, ...props }: Omit<Imp
 }
 
 function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displayName: givenName, fields, firstStepIntro, fromComputerLink, initialStep,
-  setup, skip, skipDraft, sourceName, title }: ImportFormProps) {
+  linkedFromSource, setup, skip, skipDraft, sourceName, title }: ImportFormProps) {
   const [askForLostName] = useState(() => !givenName?.trim() && (initialStep === "file" || (typeof initialStep === "number" && (fields.length > 0 || initialStep > 0))));
   const [displayName, setDisplayName] = useState(givenName ?? "");
   const source = sourceName ?? "this source";
@@ -583,8 +585,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     const next = setup.folder_selection && ready.run_id && !containsFolder(ready) ? (
       <section aria-label="Next part" className="rr-g-stack">
         <h2 className="font-medium">Next: {folderLabel}</h2>
-        <p>You can do that when this part is done. You find it under Data sources &gt; {source}.</p>
-        <div><a className={buttonClass({ tone: "outlined" })} href={sourceHref}>Open {source}</a></div>
+        <p>You can do that when this part is done.{linkedFromSource ? " You find it under Data sources > " + source + "." : null}</p>
+        {linkedFromSource ? <div><a className={buttonClass({ tone: "outlined" })} href={sourceHref}>Open {source}</a></div> : null}
       </section>
     ) : null;
     return (
@@ -601,7 +603,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             {transfer.addedSoFar ? <p role="status">{countWords(transfer.addedSoFar, { one: "record", other: "records" }, DEFAULT_LANGUAGE)} added so far.</p> : null}
             <p>{ready.checking_for_sign_in !== false ? "Keep this page open for a moment. " + source + " may need your sign-in."
               : containsFolder(ready) ? "You can close this page. DataConnect is adding them now."
-              : next ? "You can close this page." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
+              : next && linkedFromSource ? "You can close this page." : "You can close this page. To see how far it is, open Data sources > " + source + "."}</p>
           </>
         ) : (
           <>
