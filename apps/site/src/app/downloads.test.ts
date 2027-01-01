@@ -30,6 +30,13 @@ test("a Mac whose browser says it is Intel gets the two the other way round", ()
   assert.deepEqual(links(offer), [at("aarch64_signed.dmg")]);
 });
 
+test("a Mac whose browser does not tell its chip gets the Apple chip file and where to look", () => {
+  const offer = offerFor("Mac", undefined, SIGNED);
+  assert.equal(offer.button.href, at("aarch64_signed.dmg"));
+  assert.equal(words(offer), "Free and open source. For Apple chip Macs. Not sure? Apple menu > About This Mac. [Get the Intel version]");
+  assert.equal(words(offerFor("Mac", undefined, { ...OTHERS, macIntel: SIGNED.macIntel })), "Free and open source. [Get the Intel version]");
+});
+
 test("a Mac file the release lacks is never linked: the button goes to the release's page", () => {
   const offer = offerFor("Mac", false, { ...OTHERS, macIntel: SIGNED.macIntel });
   assert.deepEqual(offer.button, { href: RELEASES, label: "See all downloads" });
@@ -75,7 +82,7 @@ test("every address offered is the release's page or a file the release has", ()
     const files = Object.fromEntries(INSTALLERS.filter((_, bit) => mask & (1 << bit)).map((name) => [name, SIGNED[name]])) as Downloads;
     const real = new Set([RELEASES, ...Object.values(files).map((file) => file?.url)]);
     for (const device of ["Mac", "Windows", "Linux", null] as const) {
-      for (const intel of [true, false]) {
+      for (const intel of [true, false, undefined]) {
         const offer = offerFor(device, intel, files);
         for (const href of [offer.button.href, ...links(offer)]) assert.ok(real.has(href), `${device} ${mask}: ${href}`);
       }

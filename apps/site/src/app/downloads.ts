@@ -58,8 +58,8 @@ const ANYWHERE = [`${FREE} Runs on your computer or your own server.`] as const;
 /** What the page is served with, before the browser has said which computer this is. */
 export const PLAIN: Offer = { button: { href: LATEST_DOWNLOAD, label: "Download DataConnect" }, line: ANYWHERE };
 
-/** `intel` is whether the browser says this Mac has an Intel chip (saysIntel). `files` is null until the Worker has answered, and when it cannot. */
-export function offerFor(device: Device | null, intel: boolean, files: Downloads | null): Offer {
+/** `intel` is whether the browser says this Mac has an Intel chip (saysIntel), undefined when it does not tell. `files` is null until the Worker has answered, and when it cannot. */
+export function offerFor(device: Device | null, intel: boolean | undefined, files: Downloads | null): Offer {
   if (device === "phone") {
     // An installer is no use here. The link travels to the computer instead: by the phone's share sheet (download-link.tsx), or by mail.
     return { button: { href: `mailto:?subject=DataConnect&body=${encodeURIComponent(SITE)}`, label: "Send link to your computer" }, line: ANYWHERE };
@@ -72,6 +72,7 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
   if (device === "Mac") {
     const [main, other] = intel ? [files.macIntel, files.macApple] : [files.macApple, files.macIntel];
     const line: (string | Link)[] = [main ? `${FREE} For ${intel ? "Intel" : "Apple chip"} Macs.` : FREE];
+    if (main && other && intel === undefined) line.push("Not sure? Apple menu > About This Mac.");
     if (other) line.push({ href: other.url, label: intel ? "Get the Apple chip version" : "Get the Intel version" });
     return { button: button(main), line: main || other ? line : ANYWHERE };
   }

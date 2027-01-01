@@ -52,7 +52,7 @@ const APP_VIEWS = [
   },
   {
     alt: "DataConnect’s Data sources page: Sam’s services in one list, each one synced just now.",
-    body: "Sign in to a service once. DataConnect goes back for what is new on a schedule, so your copy keeps growing while you sleep.",
+    body: "Sign in to a service once. DataConnect goes back for what is new on a schedule, so your copy keeps growing on its own.",
     key: "sources",
     title: "Always current",
   },
