@@ -872,7 +872,7 @@ export function toSourceInstanceView(
     passportFields,
     primaryVerdictAction,
     pendingStepHref: [ENTER_THE_CODE, FINISH_THE_STEP].includes(statusWordsNow.action?.label ?? "") && actionability.primaryAction?.target?.kind === "sync"
-      ? `/sync-history/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
+      ? `/sync-history/${encodeURIComponent(actionability.primaryAction.target.run_id)}${statusWordsNow.action?.label === FINISH_THE_STEP ? "/stream" : ""}`
       : null,
     revoked,
     fusedStatus,

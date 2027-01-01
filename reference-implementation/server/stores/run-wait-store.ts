@@ -36,3 +36,21 @@ export async function readRunWaitEvents(runId: string, scope: PersonScope): Prom
     }
   });
 }
+
+export async function runHasStoredRecord(runId: string, scope: PersonScope): Promise<boolean> {
+  const postgres = isPostgresStorageBackend();
+  const sql = `WITH batches AS (
+      SELECT connector_instance_id, subject_id, grant_id, actor_type, actor_id, data_json
+      FROM spine_events ${postgres ? "" : "INDEXED BY idx_spine_events_run"}
+      WHERE run_id = ${postgres ? "$1" : "?"} AND event_type = 'run.batch_ingested'
+    )
+    SELECT 1 AS saved FROM batches event
+    WHERE ${postgres ? "data_json @? '$.records_accepted ? (@ > 0)'"
+      : "json_type(data_json, '$.records_accepted') IN ('integer', 'real') AND json_extract(data_json, '$.records_accepted') > 0"}
+      AND ${spineOwnerPredicate(postgres ? "$2" : "?", "event")}
+    LIMIT 1`;
+  const params = [runId, requirePersonScope(scope).personId];
+  if (postgres) return (await postgresQuery(sql, params)).rows.length > 0;
+  const [row] = iterateDynamicSqlAcknowledged<{ saved: number }>(sql, params);
+  return row?.saved === 1;
+}

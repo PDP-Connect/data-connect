@@ -719,7 +719,7 @@ test("a running sync that waits for a sign-in names the step and opens the sync 
   assert.match(status?.textContent ?? "", /is waiting for you to finish a step\./);
   assert.doesNotMatch(status?.textContent ?? "", /Syncing now/);
   const step = Array.from(status?.querySelectorAll("a") ?? []).find(link => link.textContent === "Finish the step");
-  assert.equal(step?.getAttribute("href"), "/sync-history/run-sign-in");
+  assert.equal(step?.getAttribute("href"), "/sync-history/run-sign-in/stream");
 });
 
 test("unverified files withhold the controls that would start an import", async () => {

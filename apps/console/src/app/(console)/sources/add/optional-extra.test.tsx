@@ -57,6 +57,16 @@ test("the import page of an existing source leads back to that source", () => {
   assert.ok(page("new").includes('href="/data-sources/add"'));
 });
 
+test("the import introduction keeps two linked accounts and counts the rest", () => {
+  const names = ["Family", "Weekend", ...Array.from({ length: 9 }, (_, i) => "Other " + i)];
+  const page = renderToStaticMarkup(<KeyConnectBody action={() => undefined} blockers={[]} credentialKind="secret_bundle"
+    extra={{ ...extra, submitLabel: null }} fields={fields} fileUploadForm={(_, intro) => intro} helpUrl={null} keyIsOptional
+    mode="new" service={{ ...service, accounts: names.map(displayName => ({ displayName, connectionId: displayName })) }} storageReady />);
+  assert.match(page.replace(/<[^>]+>/g, ""), /You already have Family, Weekend and 9 more\. This adds another account\./);
+  assert.deepEqual([...page.matchAll(/connection_id=(Family|Weekend)"/g)].map(match => match[1]), ["Family", "Weekend"]);
+  assert.doesNotMatch(visibleText(page), /Other 0|This saves your Invented data/);
+});
+
 test("the reason drops a leading \"optional\" and is absent when the connector gives none", () => {
   assert.equal(extraReason("Optional. It brings the older records."), "It brings the older records.");
   assert.equal(extraReason("It brings the older records."), "It brings the older records.");
@@ -92,9 +102,9 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const reads: string[] = [];
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
-      getConnectionUploadSummary: async () => ({ saved: false }),
+      getConnectionUploadSummary: async (id: string) => ({ saved: id === "cin_imported", canAddFolder: id === "cin_imported" }),
       getConnectionSetupStatus: async (id: string) => { reads.push(id); return { credential: { present: id === "cin_saved" } }; },
-      getStaticSecretSetupIfAny: async (connectorId: string) => ({ ...(connectorId === "extra" && { file_upload: { description: "Optional. Older records." } }), credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
+      getStaticSecretSetupIfAny: async (connectorId: string) => ({ ...(connectorId === "extra" && { file_upload: { description: "Optional. Older records.", folder_selection: true, acquisition_methods: [] } }), credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
     },
   });
   const { loadOptionalExtra } = await import("../../lib/saved-extra.ts");
@@ -105,5 +115,9 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   assert.equal(await loadOptionalExtra({ setup: { credential_capture: { required: true } } }, "extra", "cin_saved"), null);
   // Signed in at the service itself: the extra would take the place of that sign-in.
   assert.equal(await loadOptionalExtra(optional, "extra", "cin_saved", "provider_auth_account"), null);
-  assert.deepEqual(reads, ["cin_saved", "cin_empty"]);
+  assert.deepEqual(await loadOptionalExtra(optional, "extra", "cin_imported"), {
+    label: "Backup", reason: "Older records.", saved: true,
+    folder: { label: "Add the folder that goes with this file", unfinished: null },
+  });
+  assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_imported"]);
 });

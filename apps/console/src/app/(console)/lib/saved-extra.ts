@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { fileUploadCopy } from "../connect/static-secret/[connectorId]/file-upload-copy.ts";
 import { extraReason } from "./credential-setup-kind.ts";
 import { getConnectionSetupStatus, getConnectionUploadSummary, getStaticSecretSetupIfAny } from "./ref-client.ts";
 
@@ -25,8 +26,8 @@ export async function loadOptionalExtra(
   ]);
   const upload = read?.file_upload;
   const folderMethod = upload?.folder_selection ? upload.acquisition_methods.find((method) => method.posture === "secondary") : undefined;
-  const folder = folderMethod && (uploaded?.canAddFolder || uploaded?.unfinishedFolder)
-    ? { label: folderMethod.label.replace(/^\d+\.\s+/u, ""), unfinished: uploaded?.unfinishedFolder ?? null }
+  const folder = upload?.folder_selection && (uploaded?.canAddFolder || uploaded?.unfinishedFolder)
+    ? { label: folderMethod?.label.replace(/^\d+\.\s+/u, "") || fileUploadCopy.folderLabel, unfinished: uploaded?.unfinishedFolder ?? null }
     : undefined;
   const reason = extraReason(read?.file_upload?.description ?? capture.description);
   return {

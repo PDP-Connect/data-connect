@@ -108,6 +108,17 @@ function rawBody(req: Request): AsyncIterable<Uint8Array> {
   return body as AsyncIterable<Uint8Array>;
 }
 
+function selectionOmissions(body: Readonly<Record<string, unknown>>) {
+  const unreadable = body.unreadable_count ?? 0;
+  const oversized = body.oversized_count ?? 0;
+  if (typeof unreadable !== "number" || typeof oversized !== "number" ||
+      !Number.isSafeInteger(unreadable) || !Number.isSafeInteger(oversized) ||
+      unreadable < 0 || oversized < 0 || unreadable + oversized > CONNECTION_UPLOAD_MAX_FILES) {
+    throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
+  }
+  return { unreadable, oversized };
+}
+
 export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   assertRouteGuards("Connection file upload", ctx, ["requireOwnerSession", "requireReadAuthority"]);
   const prefix = "/_ref/connections/:connectionId/file-upload";
@@ -170,10 +181,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
   }));
   app.post(prefix, ...guards, withOwner((req, owner, setup) => {
     const body = record(req.body);
-    const unreadable = body.unreadable_count ?? 0;
-    if (typeof unreadable !== "number" || !Number.isSafeInteger(unreadable) || unreadable < 0 || unreadable > CONNECTION_UPLOAD_MAX_FILES) {
-      throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
-    }
+    const { unreadable, oversized } = selectionOmissions(body);
     if (body.reuse_primary === true) {
       if (!setup.folderSelection) throw new ConnectionFileUploadError(400, "upload_files_invalid", "This source does not accept folders.");
       let selection: { count: number; total: number } | { archive: ConnectionUploadFile };
@@ -189,7 +197,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       return ctx.uploads.beginWithSavedPrimary(owner, selection, setup.directoryField.name,
         (file) => acceptedPrimary(file.path, setup) && file.size <= (setup.validation?.maxFileBytes ?? Infinity),
         (fields, directory) => bundle({ fields }, setup, directory), stillOwned(owner),
-        typeof body.reuse_from === "string" ? body.reuse_from : undefined, unreadable);
+        typeof body.reuse_from === "string" ? body.reuse_from : undefined, unreadable, oversized);
     }
     if (body.layout !== "folder") return ctx.uploads.begin(owner, parseFiles(body, setup));
     const { file_count: count, total_bytes: total, primary_name: primary } = body;
@@ -197,7 +205,7 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
       !acceptedPrimary(primary, setup)) {
       throw new ConnectionFileUploadError(400, "upload_files_invalid", "Choose the file in the format this source asks for and select its folder separately.");
     }
-    return ctx.uploads.beginFolder(owner, count, total, primary, unreadable);
+    return ctx.uploads.beginFolder(owner, count, total, primary, unreadable, oversized);
   }));
   app.get(`${prefix}/:uploadId`, ...guards, withOwner(async (req, owner, setup, _status, scope) => {
     const id = req.params.uploadId ?? "";
@@ -208,12 +216,13 @@ export function mountRefConnectionFileUpload(app: App, ctx: Context): void {
     return signInProjection(scope, owner, setup)(await ctx.uploads.status(owner, id));
   }));
   app.post(`${prefix}/:uploadId/relist`, ...guards, withOwner((req, owner) => {
-    const { file_count: count, total_bytes: total, unreadable_count: unreadable } = record(req.body);
-    if (typeof count !== "number" || typeof total !== "number" || typeof unreadable !== "number" ||
-      !Number.isSafeInteger(count) || !Number.isSafeInteger(unreadable) || unreadable < 0) {
+    const body = record(req.body);
+    const { file_count: count, total_bytes: total } = body;
+    const { unreadable, oversized } = selectionOmissions(body);
+    if (typeof count !== "number" || typeof total !== "number" || !Number.isSafeInteger(count)) {
       throw new ConnectionFileUploadError(400, "upload_files_invalid", "Select the folder again.");
     }
-    return ctx.uploads.relistFolder(owner, req.params.uploadId ?? "", count, total, unreadable, stillOwned(owner));
+    return ctx.uploads.relistFolder(owner, req.params.uploadId ?? "", count, total, unreadable, stillOwned(owner), oversized);
   }));
   app.post(`${prefix}/:uploadId/omit`, ...guards, withOwner((req, owner) => {
     const { page, indexes } = record(req.body);

@@ -31,6 +31,7 @@ export interface FolderProgress {
   readonly omitted?: readonly number[];
   readonly omitted_bytes?: number;
   readonly unreadable_at_selection?: number;
+  readonly oversized_at_selection?: number;
 }
 
 export const FOLDER_MANIFEST_BYTES = 512 * 1024;

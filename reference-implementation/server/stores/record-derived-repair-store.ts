@@ -9,9 +9,21 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { QueryResult, QueryResultRow } from "pg";
 import { execDynamicSqlAcknowledged } from "../../lib/db.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
-import { isPostgresStorageBackend, type PostgresTransactionClient, postgresQuery } from "../postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery, type PostgresTransactionClient } from "../postgres-storage.ts";
+
+export interface StoredSortReadClient {
+  query<Row extends QueryResultRow>(sql: string, params?: readonly unknown[]): Promise<QueryResult<Row>>;
+}
+
+export type StoredSortCheck = (
+  client: StoredSortReadClient,
+  connectorInstanceId: string,
+  stream: string,
+  field: string
+) => Promise<boolean>;
 
 export interface RecordDerivedRepairScope {
   readonly connectorId: string;
@@ -68,18 +80,26 @@ export async function markRecordDerivedRepairPendingPostgres(
 export async function connectionsWithOneSortField(
   person: PersonScope,
   connectorInstanceIds: readonly string[],
-  stream: string
+  stream: string,
+  snapshot?: { client: StoredSortReadClient; field: string }
 ): Promise<ReadonlySet<string>> {
   const { personId } = requirePersonScope(person);
   if (!isPostgresStorageBackend()) return new Set();
-  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
-    `SELECT connector_instance_id FROM connector_instances AS connection
+  // A publication can replace the declaration after the route resolved it. Check the registered field and the queue
+  // in the snapshot that will read the records. A source without a registered manifest has no queued publication.
+  const sql = `SELECT connector_instance_id FROM connector_instances AS connection
       WHERE owner_subject_id = $1 AND connector_instance_id = ANY($2) AND NOT EXISTS (
         SELECT 1 FROM record_derived_repair_pending AS pending
          WHERE pending.connector_instance_id = connection.connector_instance_id AND pending.stream = $3
-           AND pending.one_sort_field_job_id IS DISTINCT FROM pending.job_id)`,
-    [personId, connectorInstanceIds, stream]
-  );
+           AND pending.one_sort_field_job_id IS DISTINCT FROM pending.job_id)
+      AND ($4::text IS NULL OR NOT EXISTS (
+        SELECT 1 FROM connectors
+         WHERE connector_id = connection.connector_id AND NOT EXISTS (
+           SELECT 1 FROM jsonb_array_elements(manifest->'streams') AS declared
+            WHERE declared->>'name' = $3 AND declared->>'cursor_field' = $4)))`;
+  const params = [personId, connectorInstanceIds, stream, snapshot?.field ?? null];
+  const { rows } = await (snapshot?.client.query<{ connector_instance_id: string }>(sql, params)
+    ?? postgresQuery<{ connector_instance_id: string }>(sql, params));
   return new Set(rows.map((row) => row.connector_instance_id));
 }
 

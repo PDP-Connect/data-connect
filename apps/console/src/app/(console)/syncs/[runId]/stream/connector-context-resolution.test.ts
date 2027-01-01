@@ -19,12 +19,13 @@ test("resolveConnectorSummaryRouteId falls back to the bare connector id when no
   assert.equal(resolveConnectorSummaryRouteId("strava", null), "strava");
 });
 
-test("buildConnectorContext: a resolved match uses that connection's OWN display name", () => {
+test("buildConnectorContext: a resolved match separates the service from the account name", () => {
   const context = buildConnectorContext("strava", {
     connector_display_name: "Strava",
     display_name: "Strava (work account)",
+    connection_has_sibling: true,
   });
-  assert.deepEqual(context, { connectorId: "strava", displayName: "Strava (work account)" });
+  assert.deepEqual(context, { connectorId: "strava", displayName: "Strava", accountName: "Strava (work account)" });
 });
 
 test("buildConnectorContext uses the manifest name when the saved name is the connector key", () => {

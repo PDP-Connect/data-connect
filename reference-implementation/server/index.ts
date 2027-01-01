@@ -70,7 +70,7 @@ import {
   searchSpine,
 } from "../lib/spine.ts";
 import { openPersonWait } from "../lib/run-person-wait.ts";
-import { readRunWaitEvents } from "./stores/run-wait-store.ts";
+import { readRunWaitEvents, runHasStoredRecord } from "./stores/run-wait-store.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
@@ -6649,6 +6649,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `ref.spine.events.page` operation continues to own envelope shape
   // and live-bearer redaction.
   const refSpineTimelinesContext = {
+    readRunWaitEvents: (req: ReqLike, runId: string) => readRunWaitEvents(runId, ownerPersonScope(req)),
     getRunTerminalStatus: (runId: string, subjectId: string) => getRunTerminalStatus(runId, subjectId),
     handleError,
     // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
@@ -7743,7 +7744,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         if (browserBinding === false || events.some((event) =>
           event.event_type === "run.assistance_resolved" &&
           (event.data as { owner_action?: unknown } | null)?.owner_action === "operate_attachment")) return "clear";
-        return Date.now() - Date.parse(active.started_at) < 60_000 ? "checking" : "clear";
+        return Date.now() - Date.parse(active.started_at) < 60_000 && !await runHasStoredRecord(runId, scope) ? "checking" : "clear";
       },
     } as unknown as Parameters<typeof mountRefConnectionFileUpload>[1]);
     mountRefManualUploadDraftConnection(app, {

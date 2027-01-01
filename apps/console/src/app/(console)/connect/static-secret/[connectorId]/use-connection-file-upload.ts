@@ -16,7 +16,7 @@ import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
 import { formatBytes } from "../../../sources/add/connect-copy.ts";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 import { continueAfterLostConnection, keepScreenOn, retryBusyUpload } from "./continue-upload.ts";
-import { fileUploadCopy } from "./file-upload-copy.ts";
+import { fileUploadCopy, oversizedFolderWords } from "./file-upload-copy.ts";
 import { FOLDER_ACCESS_LOST, FOLDER_READ_FAILURE_LIMIT, unreadableFolderMember } from "./import-folder.ts";
 import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-copy.ts";
 
@@ -56,6 +56,7 @@ export interface Upload {
   readonly backup_id?: string;
   readonly records_copied?: number;
   readonly skipped_files?: number;
+  readonly oversized_files?: number;
   readonly saved_at: number;
   readonly finished_at?: number;
   readonly stored_bytes?: number;
@@ -509,7 +510,7 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       }
       const fixedManifest = target?.state === "uploading" && target.folder &&
         target.folder.manifest_index === target.folder.file_count;
-      const tooLarge = maxFileBytes === null || fixedManifest ? [] : choices.filter(({ file, archive }) => !archive && file.size > maxFileBytes);
+      const tooLarge = maxFileBytes === null || fixedManifest ? [] : choices.filter(choice => !choice.archive && !uploadPath(choice).includes("/") && choice.file.size > maxFileBytes);
       if (tooLarge.length > 0 && maxFileBytes !== null) {
         const more = tooLarge.length - 1;
         const first = "“" + uploadPath(tooLarge[0]!) + "”";
@@ -554,20 +555,23 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
         const omitted = new Set(work?.folder?.omitted);
         const pendingPaths = resume && new Set(resume.manifest.flatMap((file, index) => index >= cursor && !omitted.has(index) ? [file.path] : []));
         const candidates = pendingPaths ? choices.filter(choice => pendingPaths.has(uploadPath(choice))) : choices;
-        const { members, unreadable } = await checkFolder(candidates, abort.signal, setCheckedFiles);
+        const withinLimit = maxFileBytes === null || resume ? candidates
+          : candidates.filter(choice => !uploadPath(choice).includes("/") || choice.file.size <= maxFileBytes);
+        const oversized = candidates.length - withinLimit.length;
+        const { members, unreadable } = await checkFolder(withinLimit, abort.signal, setCheckedFiles);
         const total = [...members.values()].reduce((sum, { spec }) => sum + spec.size, 0);
         const unreadableCount = unreadable + unreadableAtSelection;
-        if (!staging && ![...members.keys()].some(name => name.includes("/"))) {
-          throw new UploadRequestError("upload_folder_empty", fileUploadCopy.emptyFolder);
+        if (!resume && ![...members.keys()].some(name => name.includes("/"))) {
+          throw new UploadRequestError("upload_folder_empty", oversized ? oversizedFolderWords(oversized, maxFileBytes) : fileUploadCopy.emptyFolder);
         }
         if (staging && work) {
           if (!resume) {
             work = await post<Upload>(`/_ref/connections/${encodeURIComponent(id)}/file-upload/${encodeURIComponent(staging.id)}/relist`,
-              { file_count: members.size, total_bytes: total, unreadable_count: unreadableCount }, abort.signal);
+              { file_count: members.size, total_bytes: total, unreadable_count: unreadableCount, oversized_count: oversized }, abort.signal);
           }
         } else {
           work = await retryBusyUpload(() => post<Upload>(path, { layout: "folder", ...(reuse ? { reuse_primary: true, reuse_from: reuseFrom } : { primary_name: primary?.file.name }),
-            file_count: members.size, total_bytes: total, ...(unreadableCount && { unreadable_count: unreadableCount }) }), abort.signal);
+            file_count: members.size, total_bytes: total, ...(unreadableCount && { unreadable_count: unreadableCount }), ...(oversized && { oversized_count: oversized }) }), abort.signal);
           setUpload(work);
         }
         const root = selectedFolder?.root ?? choices.map(uploadPath).find(name => name.includes("/"))?.split("/")[0];

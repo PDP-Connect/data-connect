@@ -213,6 +213,7 @@ import {
   storedCopyStays,
 } from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
+import type { StoredSortCheck } from "./stores/record-derived-repair-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
 import {
@@ -661,9 +662,7 @@ interface FanInOptions {
   streamStore?: { listStreams: typeof listStreams };
   concurrency?: unknown;
   extraWarnings?: ReadWarning[];
-  // The connections whose stored sort values are of one field (stores/record-derived-repair-store.ts). An app's list
-  // of any other connection, also when this is absent, takes the order from the value in each record.
-  oneSortField?: ReadonlySet<string>;
+  storedSortIsCurrent?: StoredSortCheck;
   onInFlightChange?: unknown;
   resolveBindingsForStream?: (streamGrant: StreamGrant & { name: string }) => Promise<ReadBinding[]>;
 }
@@ -6070,7 +6069,7 @@ export async function queryRecords(
   grant: ReadGrant,
   requestParams: RequestParams = {},
   manifest: ReadManifest | null = null,
-  oneSortField?: ReadonlySet<string>
+  storedSortIsCurrent?: StoredSortCheck
 ): Promise<ListResponse> {
   checkRecordListDeadline(recordListDeadline(requestParams));
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
@@ -6085,7 +6084,7 @@ export async function queryRecords(
         grant,
         requestParams,
         manifest?.streams ? { streams: manifest.streams } : null,
-        oneSortField,
+        storedSortIsCurrent,
       ])
     );
   }
@@ -8385,7 +8384,7 @@ const postgresFanInRecordsPage = postgresReadFanInRecordsPage as unknown as (
   params: RequestParams,
   manifest: ReadManifest | null,
   after: unknown,
-  oneSortField?: ReadonlySet<string>
+  storedSortIsCurrent?: StoredSortCheck
 ) => Promise<FanInLocalRecordsPage>;
 const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as (
   target: RecordStorageTarget,
@@ -8419,7 +8418,7 @@ const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
       { ...read.params, limit: read.limit },
       read.manifest,
       after,
-      read.opts.oneSortField
+      read.opts.storedSortIsCurrent
     ),
 };
 
@@ -9176,7 +9175,7 @@ export async function queryRecordsAcrossBindings(
       grant,
       requestParams,
       manifest,
-      opts.oneSortField
+      opts.storedSortIsCurrent
     );
     applyExtraWarningsToSingleResponse(single, extraWarnings);
     return single;

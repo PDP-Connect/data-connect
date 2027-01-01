@@ -50,7 +50,7 @@ const RENDERED_OWNER_ACTION_GUARD =
 const NON_OWNER_HEADER_ACTIONS_RETURN_NULL =
   /if \(action\.audience !== "owner" \|\| action\.satisfied_when\.kind === "none"\) \{\s*return null;\s*\}/;
 const EXACT_SYNC_TARGET_GUARD = /action\.target\?\.kind !== "sync"/;
-const EXACT_SYNC_RUN_HREF = /href=\{`\/sync-history\/\$\{encodeURIComponent\(action\.target\.run_id\)\}`\}/;
+const EXACT_SYNC_RUN_HREF = /href=\{`\/sync-history\/\$\{encodeURIComponent\(action\.target\.run_id\)\}\$\{label === FINISH_THE_STEP \? "\/stream" : ""\}`\}/;
 const EXACT_SYNC_LINK_LABEL = /\{label \?\? action\.cta\}/;
 const EXACT_SYNC_LINK_NO_TITLE = /title="Open the exact sync that needs owner input\."/;
 const EXACT_SYNC_LINK_NO_GENERIC_FALLBACK = /href=\{syncDetailHref \?\? "\/sync-history"\}/;

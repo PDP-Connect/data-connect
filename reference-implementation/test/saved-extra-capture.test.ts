@@ -832,6 +832,7 @@ input.on("line", async (line) => {
   assert.equal(launched.status, 202, JSON.stringify(launched.body));
   const mediaRun = String(launched.body.run_id);
   const statusUrl = `${base}/_ref/runs/${mediaRun}`;
+  const assistanceUrl = statusUrl + "/timeline?newest=true&limit=1&include_assistance=true";
   const realActiveRun = server.controller.getActiveRun;
   const pastSignInGrace = new Date(Date.now() - 61_000).toISOString();
   let afterGrace = false;
@@ -848,12 +849,24 @@ input.on("line", async (line) => {
     assert.equal((await ownerJson(url)).body.checking_for_sign_in, true);
     afterGrace = true;
     assert.equal((await ownerJson(url)).body.checking_for_sign_in, false);
+    afterGrace = false;
+    const batch = { event_type: "run.batch_ingested", run_id: mediaRun, connector_instance_id: mediaConnection,
+      subject_id: "owner_local", object_id: mediaRun, object_type: "run", status: "succeeded" };
+    await emitSpineEvent({ ...batch, data: { records_accepted: 0 } });
+    assert.equal((await ownerJson(url)).body.checking_for_sign_in, true);
+    await emitSpineEvent({ ...batch, data: { records_accepted: 1 } });
+    assert.equal((await ownerJson(url)).body.checking_for_sign_in, false);
     writeFileSync(openMediaSignIn, "");
     await until("205 progress events after the request opened", () => hasProgress("Before sign-in 205"));
     assert.equal(server.controller.getPendingInteraction(mediaRun), null, "structured assistance does not use the legacy interaction handler");
     assert.equal((await ownerJson(url)).body.waiting_for_sign_in, true);
     assert.equal(((await ownerJson(media)).body.upload as Json).waiting_for_sign_in, true);
     assert.equal(((await ownerJson(statusUrl)).body.waiting_for_person as Json)?.kind, "operate_attachment");
+    const assistance = await ownerJson(assistanceUrl);
+    assert.equal(assistance.status, 200);
+    assert.deepEqual((assistance.body.data as Json[]).map(event => event.event_type), ["run.progress_reported"]);
+    assert.deepEqual((assistance.body.assistance_events as Json[]).map(event => event.event_type), ["run.assistance_requested"]);
+    assert.equal((await json(assistanceUrl, undefined, otherCookie)).status, 404);
     writeFileSync(sendMediaNotice, "");
     await until("the non-actionable notice", async () => (await timeline()).some(event =>
       event.event_type === "run.assistance_requested" && (event.data as Json).owner_action === "none"));
@@ -895,7 +908,7 @@ input.on("line", async (line) => {
   const zPhoto = fileSpec("Media/z.jpg", zBytes);
   for (const omitZ of [false, true]) {
     const started = await ownerJson(media, { layout: "folder", primary_name: file.path,
-      file_count: 3, total_bytes: file.size + aPhoto.size + zPhoto.size });
+      file_count: 3, total_bytes: file.size + aPhoto.size + zPhoto.size, oversized_count: 2 });
     assert.equal(started.status, 200);
     const pendingUrl = media + "/" + started.body.id;
     const folderPart = (index: number, offset: number, body: Buffer) => fetch(pendingUrl + `/chunk?part=folder&index=${index}&offset=${offset}`, {
@@ -910,11 +923,13 @@ input.on("line", async (line) => {
     assert.equal((stopped.body.folder as Json).offset, offset);
     const omit = await ownerJson(pendingUrl + "/omit", { page: 0, indexes: omitZ ? [1, 2] : [1] });
     assert.equal(omit.status, 200);
-    assert.equal(omit.body.skipped_files ?? 0, Number(omitZ));
+    assert.equal(omit.body.skipped_files, 2 + Number(omitZ));
+    assert.equal(omit.body.oversized_files, 2);
     if (!omitZ) assert.equal((await folderPart(2, offset, zBytes.subarray(offset))).status, 200);
     const published = await ownerJson(pendingUrl + "/submit", { fields });
     assert.equal(published.status, 200);
-    assert.equal((published.body.upload as Json).skipped_files ?? 0, Number(omitZ));
+    assert.equal((published.body.upload as Json).skipped_files, 2 + Number(omitZ));
+    assert.equal((published.body.upload as Json).oversized_files, 2);
     const savedDir = join(dir, "imports", "_connection_uploads", String(started.body.id), "published");
     assert.equal(readFileSync(join(savedDir, file.path), "utf8"), "same backup");
     assert.equal(readFileSync(join(savedDir, aPhoto.path), "utf8"), "original-a");
@@ -1388,11 +1403,6 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
     await assert.rejects(uploads.complete(source, candidate.id), { code });
     await uploads.discard(source, candidate.id);
   }
-  const oversizedMember = await uploads.begin(source, [sameName, fileSpec("extras.zip", ZIP_WITH_FILE, true)]);
-  await uploads.append(source, oversizedMember.id, 0, 0, bytes("abcd"));
-  await uploads.append(source, oversizedMember.id, 1, 0, bytes(ZIP_WITH_FILE));
-  await assert.rejects(uploads.complete(source, oversizedMember.id, undefined, 4), { code: "upload_file_too_large", message: /Extras\/example.txt/ });
-  await uploads.discard(source, oversizedMember.id);
   for (const path of ["CON.txt", "Extras//bad", `Extras/${"a".repeat(256)}`, "Extras/\u202efile"]) {
     await assert.rejects(uploads.begin(source, [fileSpec(path, "x")]), { code: "upload_files_invalid" });
   }
@@ -1407,6 +1417,38 @@ test("changed content, unsafe archives, source removal, and disk exhaustion leav
   free = 999_999n;
   await assert.rejects(uploads.append(source, noRoom.id, 0, 0, bytes("abcd")), { code: "upload_disk_full" });
   assert.equal((await uploads.status(source, noRoom.id)).files[0]?.offset, 0);
+});
+
+test("ZIP upload omits an oversized entry while still validating all its bytes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-zip-omission-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const uploads = createConnectionFileUploads(dir);
+  const source = { connectionId: "cin_zip", connectorId: "document-sample", ownerSubjectId: "person_a" };
+  // Deflated text members: large.txt has five bytes and small.txt has two.
+  const archive = Buffer.from("UEsDBBQAAAAIAAAAIQC+KWtZBwAAAAUAAAAQAAAARXh0cmFzL2xhcmdlLnR4dMtJLEpPBQBQSwMEFAAAAAgAAAAhAEfd3HkEAAAAAgAAABAAAABFeHRyYXMvc21hbGwudHh0y88GAFBLAQIUAxQAAAAIAAAAIQC+KWtZBwAAAAUAAAAQAAAAAAAAAAAAAACAAQAAAABFeHRyYXMvbGFyZ2UudHh0UEsBAhQDFAAAAAgAAAAhAEfd3HkEAAAAAgAAABAAAAAAAAAAAAAAAIABNQAAAEV4dHJhcy9zbWFsbC50eHRQSwUGAAAAAAIAAgB8AAAAZwAAAAAA", "base64");
+  async function upload(zip: Buffer) {
+    const receipt = await uploads.begin(source, [fileSpec("records.export", "abcd"), fileSpec("extras.zip", zip, true)]);
+    await uploads.append(source, receipt.id, 0, 0, Readable.from([Buffer.from("abcd")]));
+    await uploads.append(source, receipt.id, 1, 0, Readable.from([zip]));
+    return receipt.id;
+  }
+  const id = await upload(archive);
+  await assert.rejects(uploads.complete(source, id, undefined, 3), { code: "upload_file_too_large", message: /records\.export/ });
+  const result = await uploads.complete(source, id, undefined, 4);
+  assert.equal(result.oversized_files, 1);
+  assert.equal(result.skipped_files, 1);
+  const saved = join(dir, "_connection_uploads", id, "published");
+  assert.equal(readFileSync(join(saved, "records.export"), "utf8"), "abcd");
+  assert.equal(readFileSync(join(saved, "Extras/small.txt"), "utf8"), "ok");
+  assert.equal(existsSync(join(saved, "Extras/large.txt")), false);
+  await uploads.discard(source, id);
+
+  const corrupt = Buffer.from(ZIP_WITH_FILE);
+  const dataOffset = 30 + corrupt.readUInt16LE(26);
+  corrupt[dataOffset] = corrupt.readUInt8(dataOffset) ^ 1;
+  const damaged = await upload(corrupt);
+  await assert.rejects(uploads.complete(source, damaged, undefined, 4), { code: "upload_zip_damaged" });
+  assert.equal(existsSync(join(dir, "_connection_uploads", damaged, "published")), false);
 });
 
 test("saving an extra on a paused source starts nothing", async () => {

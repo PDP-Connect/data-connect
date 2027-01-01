@@ -106,6 +106,7 @@ async function resolveConnectorContext(
       data: [match],
     } = await listConnectorSummaries({
       connectionRouteId: resolveConnectorSummaryRouteId(connectorId, connectorInstanceId),
+      profile: "identity_inventory",
     });
     return buildConnectorContext(connectorId, match);
   } catch (error) { unstable_rethrow(error);
@@ -144,7 +145,7 @@ async function renderNoAssistanceSurface({
   if (state === "running" && connectorInstanceId && (await signInIsStillOpen(connectorInstanceId, runId))) {
     return <PreparingBrowserSurface connector={connector} runId={runId} />;
   }
-  if (state === "resolved" || hasResolvedBrowserSurfaceAssistance(envelope.events)) return <ResolvedSurface connector={connector} runId={runId} statusHref={statusHref} />;
+  if (state === "resolved" || hasResolvedBrowserSurfaceAssistance(envelope.assistance_events ?? envelope.events)) return <ResolvedSurface connector={connector} runId={runId} statusHref={statusHref} />;
   if ((currentAssistance && requiresBrowserSurfaceAssistance(currentAssistance)) || hasActiveBrowserSurface(envelope.events)) return <PreparingBrowserSurface connector={connector} runId={runId} />;
   const destination = signInDestination(state, statusHref);
   if (destination) redirect(destination);
@@ -168,7 +169,7 @@ export default async function RunInteractionStreamPage({
   let envelope: TimelineEnvelope | null;
   let runStatus: RunStatusEnvelope | null;
   try {
-    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { newest: true }), getRunStatus(runId)]);
+    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { newest: true, includeAssistance: true }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
@@ -200,7 +201,8 @@ export default async function RunInteractionStreamPage({
     return null;
   }
 
-  const currentAssistance = getCurrentRunAssistance(envelope.events);
+  const assistanceEvents = envelope.assistance_events ?? envelope.events;
+  const currentAssistance = getCurrentRunAssistance(assistanceEvents, false);
   const run = {
     runHandleStatus: runStatus?.status ?? null,
     terminalStatus: envelope.terminal_status,
@@ -208,25 +210,20 @@ export default async function RunInteractionStreamPage({
   if (assistanceWhileRunning(pendingCodeAssistance(currentAssistance), run)) {
     redirect(`/sync-history/${encodeURIComponent(runId)}`);
   }
-  const streamableAssistance = assistanceWhileRunning(getCurrentBrowserSurfaceAssistance(envelope.events), run);
-  const connectorId = getConnectorIdFromTimeline(envelope.events);
+  const streamableAssistance = assistanceWhileRunning(getCurrentBrowserSurfaceAssistance(assistanceEvents), run);
+  const connectorId = runStatus?.connector_id ?? getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
   const [connector, isFileImport] = await Promise.all([
     resolveConnectorContext(connectorId, connectorInstanceId),
     connectorId && connectorInstanceId ? getConnectionUploadForRun(connectorInstanceId, runId).catch(() => false) : false,
   ]);
   const statusHref = setupStatusHref(connectorInstanceId, runId, isFileImport ? connectorId ?? undefined : undefined);
-  const connectorWithIcon = connector
-    ? {
-        ...connector,
-        icon:
-          (await listConnectorManifests())
-            .find(
-              (manifest) =>
-                manifest.connector_id === connector.connectorId || manifest.connector_key === connector.connectorId
-            )?.icon ?? null,
-      }
-    : null;
+  const manifest = connector ? (await listConnectorManifests()).find(
+    (entry) => entry.connector_id === connector.connectorId || entry.connector_key === connector.connectorId
+  ) : undefined;
+  const connectorWithIcon = connector ? {
+    ...connector, displayName: manifest?.display_name ?? connector.displayName, icon: manifest?.icon ?? null,
+  } : null;
 
   const credentialSetup = currentAssistance?.kind === "credentials" && connectorId
     ? await readServerData(optionalServerData(getStaticSecretSetupIfAny(connectorId)))

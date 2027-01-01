@@ -31,7 +31,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     return {model,offset,zone,language,now};
   }
   const [status,timeline,history,sources] = await Promise.all([
-    getRunStatus(id), getRunTimeline(id, { newest: true }),
+    getRunStatus(id), getRunTimeline(id, { newest: true, includeAssistance: true }),
     listSyncHistory({ ...historyRange(offset, now, zone), run_id: id, ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
     loadHistorySources(true, offset),
   ]);
@@ -45,7 +45,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const interrupted = currentSource?.interruptedRunId === id && !settledOutcome &&
     (status ? isRunHandleActive(status.status) : !timeline?.terminal_status);
   const active = !interrupted && (status ? isRunHandleActive(status.status) : persisted ? persisted.outcome === "syncing" : !timeline?.terminal_status);
-  const assistance = active ? getCurrentRunAssistance(events) : null;
+  const assistance = active ? getCurrentRunAssistance(timeline?.assistance_events ?? events, false) : null;
   const outcome = interrupted ? "interrupted" : assistance && assistance.ownerAction !== "none" ? "needs_you" : active ? "syncing" : settledOutcome ?? syncHistoryFallbackOutcome(status?.status, timeline?.terminal_status);
   const terminal = getCollectionTerminalEvent(events);
   const kinds = getCollectedKinds(terminal);
