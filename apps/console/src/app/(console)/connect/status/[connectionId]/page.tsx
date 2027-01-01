@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
+import {
+  canonicalConnectorKey,
+  manualUploadSetupFromManifest,
+  staticSecretCredentialCaptureFromManifest,
+} from "pdpp-reference-implementation/connection-setup-plan";
+import { Row } from "../../../components/row.tsx";
+import { loadOptionalExtra } from "../../../lib/saved-extra.ts";
+import { folderLinkWords } from "../../../sources/add/connect-copy.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
@@ -225,12 +233,14 @@ export default async function ConnectionSetupStatusPage({
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
   // Only an outcome that may offer a retry needs to know whether the server would admit one.
   const mayOfferRetryNow = mayOfferRetry(status);
-  const [nameRead, retained, apps, manualStart] = await Promise.all([
+  const [nameRead, retained, apps, manualStart, extra] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
     facts.kinds?.length || facts.arrivedSoFar?.length ? appsThatRead(readRegistrations, status.connection_id) : null,
     mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
+    // A first import stays on this page, so the folder that goes with it is linked from here too.
+    loadOptionalExtra(manifest, status.connector_id, status.connection_id),
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
@@ -280,7 +290,10 @@ export default async function ConnectionSetupStatusPage({
         retryAction={retryAction}
         retryFailed={firstValue(query.retry) === "failed"}
         afterNote={asksLaunchAtLogin ? <LaunchAtLoginOffer /> : null}
-        below={<DeleteUnfinishedSetup holdsRecords={Boolean(outcome.collected?.length)} name={name} serviceName={serviceName} status={status} />}
+        below={<>
+          {extra?.folder ? <Row href={`/connect/static-secret/${encodeURIComponent(canonicalConnectorKey(connectorId))}?connection_id=${encodeURIComponent(accountId)}&import_step=folder`} name={extra.folder.label} second={folderLinkWords(extra.folder)} /> : null}
+          <DeleteUnfinishedSetup holdsRecords={Boolean(outcome.collected?.length)} name={name} serviceName={serviceName} status={status} />
+        </>}
       />
     </RecordroomShellWithPalette>
   );

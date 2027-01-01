@@ -26,8 +26,12 @@ export async function loadOptionalExtra(
   ]);
   const upload = read?.file_upload;
   const folderMethod = upload?.folder_selection ? upload.acquisition_methods.find((method) => method.posture === "secondary") : undefined;
-  const folder = upload?.folder_selection && (uploaded?.canAddFolder || uploaded?.unfinishedFolder)
-    ? { label: folderMethod?.label.replace(/^\d+\.\s+/u, "") || fileUploadCopy.folderLabel, unfinished: uploaded?.unfinishedFolder ?? null }
+  const folder = upload?.folder_selection && (uploaded?.canAddFolder || uploaded?.folderNext || uploaded?.unfinishedFolder)
+    ? {
+      label: folderMethod?.label.replace(/^\d+\.\s+/u, "") || fileUploadCopy.folderLabel,
+      unfinished: uploaded.unfinishedFolder ?? null,
+      ...(uploaded.folderNext && { next: true }),
+    }
     : undefined;
   const reason = extraReason(read?.file_upload?.description ?? capture.description);
   return {
