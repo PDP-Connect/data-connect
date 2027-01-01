@@ -65,6 +65,8 @@ services:
         {"connector_id": "codex", "logical_key": "CODEX_HOME", "source": {"kind": "process_env", "key": "CODEX_HOME"}, "target_key": "CODEX_HOME"}
         ]}
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
+      # Without a value here, Compose sets it only when the env file does.
+      PDPP_ACCEPT_NEW_INSTANCE_IDENTITY:
       AS_PUBLIC_URL: ${AS_PUBLIC_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-}
       # Internal RS base, distinct from RS_PUBLIC_URL, for connector runs and
@@ -316,6 +318,8 @@ services:
       PDPP_REFERENCE_MODE: composed
       PDPP_BLOB_UPLOAD_MAX_BYTES: ${PDPP_BLOB_UPLOAD_MAX_BYTES:-}
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:3002}
+      PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
+      PDPP_DCR_INITIAL_ACCESS_TOKENS: ${PDPP_DCR_INITIAL_ACCESS_TOKENS:-}
       PDPP_WEB_BASE_URL: ${PDPP_WEB_BASE_URL:-}
       PDPP_AS_URL: http://reference:7662
       PDPP_RS_URL: http://reference:7663
