@@ -24,7 +24,7 @@ import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-
 
 const START_REQUEST_MS = 20_000;
 const START_STATUS_MS = 8000;
-const ADDED_READ_MS = 10_000;
+const ADDED_READ_MS = 30_000;
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
 interface FileProgress {
@@ -320,8 +320,11 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
       try {
         const timeline = await request<{ data?: SpineEvent[]; truncated?: boolean; next_cursor?: string | null }>(
           `/_ref/runs/${encodeURIComponent(id)}/timeline?limit=5000`, { signal: abort.signal });
-        const kinds = Array.isArray(timeline.data) ? getArrivedSoFar(timeline.data, !(timeline.truncated || timeline.next_cursor)) : null;
+        const whole = !(timeline.truncated || timeline.next_cursor);
+        const kinds = Array.isArray(timeline.data) ? getArrivedSoFar(timeline.data, whole) : null;
         if (!abort.signal.aborted) setAdded({ runId: id, count: kinds?.reduce((sum, kind) => sum + kind.count, 0) ?? null });
+        // A run only grows, so a run too long to read now stays too long.
+        if (!whole) return;
       } catch {
         // Keep the last count; the next read may succeed.
       }
