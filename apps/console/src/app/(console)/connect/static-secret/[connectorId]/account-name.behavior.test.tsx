@@ -203,11 +203,26 @@ test("a value whose words are one line is asked for with the file, after the ste
   assert.equal(container.querySelector("#upload-detail-recovery"), null);
   await click(container, "Next");
   assert.match(container.textContent, /Step 2.*Backup file.*The value you saved\..*Stored encrypted/);
-  assert.doesNotMatch(container.textContent, /again/);
+  assert.doesNotMatch(container.textContent, /Enter your/);
   await chooseFile(container, new File(["backup"], "backup.db"));
   assert.equal(button(container, "Import").disabled, true);
   await input(container, "upload-detail-recovery", "private");
   assert.equal(button(container, "Import").disabled, false);
+});
+
+test("choosing the file says what it is called and offers the steps again", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=file");
+  const { container, close } = await mount(undefined, { ...inventedMethods, help_text: "It is in the exports folder." });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.match(container.textContent, /It is in the exports folder\.The file is named backup\.db\./);
+  assert.match(container.textContent, /See the steps again.*Open the source\.Save the archive\./);
+});
+
+test("a file name the connector already gives is not said twice", async (t) => {
+  dom.window.history.replaceState(null, "", "/?import_step=file");
+  const { container, close } = await mount(undefined, { help_text: "Choose backup.db in the exports folder." });
+  t.after(async () => { await close(); dom.window.history.replaceState(null, "", "/"); });
+  assert.doesNotMatch(container.textContent, /The file is named|See the steps again/);
 });
 
 const accepted = {

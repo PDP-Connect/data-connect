@@ -456,6 +456,37 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     );
   }
 
+  /** What the connector says about the file, and the name to look for when those words leave it out. */
+  function fileWords() {
+    const names = setup.accepted_file_names.length ? setup.accepted_file_names : setup.accepted_file_extensions;
+    const said = !names.length || names.some((name) => setup.help_text?.includes(name));
+    return (
+      <>
+        <Paragraphs text={setup.help_text} />
+        {said ? null : <p className="[overflow-wrap:anywhere]">{setup.accepted_file_names.length ? "The file is named " : "The file name ends in "}
+          {names.join(" or ")}.</p>}
+      </>
+    );
+  }
+
+  /** The steps already read, for the person who has to look something up while choosing the file. */
+  function stepsAgain() {
+    if (!methods.primary.length) return null;
+    return (
+      <Disclosure label="See the steps again">
+        <div className="rr-g-stack">
+          {methods.primary.map((method, index) => (
+            <section className="rr-g-stack" key={index}>
+              <h3 className="font-medium">{method.label}</h3>
+              <Paragraphs text={method.detail} />
+              <MethodLink method={method} />
+            </section>
+          ))}
+        </div>
+      </Disclosure>
+    );
+  }
+
   function skipImport() {
     if (!allowSkip || upload) return null;
     return (
@@ -762,11 +793,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                       <p className="[overflow-wrap:anywhere]">{receiptProgress
                         ? "The upload of " + (upload?.primary_name ?? "this file") + " stopped. " + formatBytes(receiptProgress) + " of " + formatBytes(receiptSize) + " is saved. Choose the same file again to go on."
                         : fileUploadCopy.nothingSaved + " Choose the same file again."}</p>
+                      {fileWords()}
                     </>
                   ) : (
                     <>
                       <StepHeading label={setup.label} number={fileStepNumber} />
-                      <Paragraphs text={setup.help_text} />
+                      {fileWords()}
                     </>
                   )}
                   {fileChooser()}
@@ -783,6 +815,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                   {!file ? <p className="rr-g-second">{fileUploadCopy.chooseFile}</p> : null}
                 </form>
                 {staged ? <div><Button onClick={() => setConfirmDelete(true)} tone="link">Delete this upload</Button></div> : null}
+                {stepsAgain()}
                 {help()}
                 {firstStep === "file" ? skipImport() : null}
               </>
