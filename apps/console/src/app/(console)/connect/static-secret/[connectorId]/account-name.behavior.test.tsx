@@ -262,6 +262,27 @@ test("while data is added the page counts what has arrived, and shows no count i
   dom.window.history.replaceState(null, "", "/");
 });
 
+test("the file step reached directly shows the key's words, and asks again only after an interrupted upload", async (t) => {
+  const staged = { id: "part", state: "uploading", files: [{ path: "backup.db", size: 8, offset: 0, sha256: "0" }], primary_name: "backup.db" };
+  for (const [upload, again] of [[null, false], [staged, true]] as const) {
+    t.mock.method(globalThis, "fetch", async () => Response.json({ upload, current: null, earlier: [], stored_bytes: 0, status: "draft" }));
+    dom.window.history.replaceState(null, "", "/?connection_id=invented-source&import_step=file");
+    const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source", fields: [field] });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    assert.match(container.textContent, /Save the recovery value\./);
+    assert.equal(/Enter your recovery value again/.test(container.textContent), again);
+    await close();
+  }
+  dom.window.history.replaceState(null, "", "/");
+});
+
+test("the wrong-key screen shows how to get the key", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => reply({ ...accepted, state: "wrong_key" }));
+  const { container, close } = await mount(undefined, inventedMethods, { connectionId: "invented-source", fields: [field] });
+  t.after(close);
+  assert.match(container.textContent, /doesn’t open backup\.db.*Save the recovery value\./);
+});
+
 test("the file step names every accepted file that the source's words leave out", async () => {
   for (const [names, endings, words, said] of [
     [["notes.db", "notes.bak"], [], "Copy notes.db from the device.", "The file is named notes.db or notes.bak."],

@@ -195,6 +195,8 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
   const [replacementFor, setReplacementFor] = useState(readReplacementFor);
   const [correctCurrent, setCorrectCurrent] = useState(false);
   const [confirmedKey, setConfirmedKey] = useState(false);
+  // A key typed here was let go after a save, so asking for it is asking again.
+  const [keyLetGo, setKeyLetGo] = useState(false);
   const chooser = useRef<AbortController | null>(null);
   const folderBase = useRef<string | undefined>(undefined);
   const folderInput = "connection-upload-folder";
@@ -315,6 +317,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
 
   function clearAfterSaving(saved: boolean | undefined) {
     if (!saved) return;
+    if (Object.values(values).some(Boolean)) setKeyLetGo(true);
     setValues({});
     setFile(null);
     setFilePickerKey((key) => key + 1);
@@ -495,6 +498,11 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
     );
   }
 
+  /** The key's own words, wherever it is asked for away from its step. */
+  function keyWords() {
+    return fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />);
+  }
+
   function skipImport() {
     if (!allowSkip || upload) return null;
     return (
@@ -642,7 +650,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             <p>The file is uploaded already. {singleField ? "Check your " + label?.toLowerCase() + " and try again." : "Check them and try again."}</p>
           </>
         ) : <p>{fileUploadCopy.uploaded}</p>}
-        {savedDetails ? null : <UploadFields fields={fields} values={values} change={valueChange} />}
+        {savedDetails ? null : <>{keyWords()}<UploadFields fields={fields} values={values} change={valueChange} /></>}
         <div><Button disabled={(!savedDetails && !haveDetails) || transfer.busy} onClick={() => void transfer.submit([], savedDetails ? null : fieldValues(), correction).then((saved) => {
           clearAfterSaving(saved);
           if (saved) setCorrectCurrent(false);
@@ -785,7 +793,7 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
             {keyStep && primary ? (
               <section className="rr-g-stack">
                 <StepHeading label={primary.label} number={1} />
-                {fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
+                {keyWords()}
                 <UploadFields fields={fields} values={values} change={valueChange} />
                 <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>
                 <div><Button disabled={!haveDetails} onClick={() => { setConfirmedKey(true); goTo(methods.primary.length ? 0 : "file"); }} size="large">Next</Button></div>
@@ -823,11 +831,12 @@ function UploadJourney({ allowSkip, askNameFor, connectionId, connectorId, displ
                   {fileChooser()}
                   {primary && !confirmedKey ? (
                     <>
-                      {ownKeyStep || state === "uploading"
+                      {state === "uploading" || keyLetGo
                         ? <p>Enter your {singleField ? primary.label.toLowerCase() : "details"} again. This page doesn’t keep {singleField ? "it" : "them"} until you import.</p>
-                        : fields.map((field) => <Paragraphs key={field.name} text={field.helpText} />)}
+                        : null}
+                      {keyWords()}
                       <UploadFields fields={fields} values={values} change={valueChange} />
-                      {ownKeyStep ? null : <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>}
+                      <p className="rr-g-second">Stored encrypted on your server. Used only for {source}.</p>
                     </>
                   ) : null}
                   <div><Button disabled={!fileAllowed || !haveDetails || transfer.busy} size="large" tone={fileAllowed ? "filled" : "outlined"} type="submit">{state === "uploading" && fileAllowed ? "Go on" : "Import"}</Button></div>
