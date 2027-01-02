@@ -4,12 +4,13 @@
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { revokeOwnerBearerAction } from "../../settings/owner-sessions-actions.ts"
 import {
   renameOwnerTokenAction,
   revokeOwnerClientTokenAction,
+  revokeOwnerClientTokenResultAction,
   revokeOwnerTokenAction,
 } from "./actions.ts"
 import { usePersonDate } from "../../history/person-date-context.tsx"
@@ -125,15 +126,54 @@ function TokenRow({
   const [show, setShow] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [groupError, setGroupError] = useState<string | null>(null)
+  const [removingAll, setRemovingAll] = useState(false)
+  // Keys already removed in this row: a retry after a partial failure (or
+  // before the refresh lands) must not re-request them and then report
+  // them as remaining when the repeat request fails.
+  const removedIds = useRef(new Set<string>())
   const router = useRouter()
   async function removeAll() {
+    if (removingAll) return
+    setRemovingAll(true)
     try {
-      for (const token of group.tokens) {
-        const result = await revokeOwnerBearerAction(token.id);
-        if (!result.ok) throw Error(result.message || "Removal failed");
+    // Bulk removal is the single Remove repeated per key: a key with a
+    // registered app goes through the per-token client revoke, a key
+    // without one through the bearer revoke. (Posting only the client_id
+    // to the whole-client action never sent a request for unregistered
+    // keys, so they silently survived "Remove all".) Attempt every key,
+    // then name any that remain.
+    const remaining: string[] = [];
+    const details: string[] = [];
+    for (const [index, token] of group.tokens.entries()) {
+      if (removedIds.current.has(token.id)) continue;
+      const name = `${group.name} token ${index + 1}`;
+      try {
+        const result = token.clientId
+          ? await revokeOwnerClientTokenResultAction(token.clientId, token.id)
+          : await revokeOwnerBearerAction(token.id);
+        if (result.ok) {
+          removedIds.current.add(token.id);
+        } else {
+          remaining.push(name);
+          details.push(`${name}: ${result.message || "Removal failed"}`);
+        }
+      } catch (cause) {
+        remaining.push(name);
+        details.push(`${name}: ${cause instanceof Error ? cause.message : "Removal failed"}`);
       }
-      router.refresh(); setRemove(false);
-    } catch (cause) { setGroupError(cause instanceof Error ? cause.message : "Removal failed"); }
+    }
+    router.refresh();
+    if (remaining.length) {
+      setGroupError(
+        `These keys were not removed and still work: ${remaining.join(", ")}.\n${details.join("\n")}`,
+      );
+    } else {
+      setGroupError(null);
+      setRemove(false);
+    }
+    } finally {
+      setRemovingAll(false)
+    }
   }
   const [rename, setRename] = useState(false)
   const [remove, setRemove] = useState(false)
@@ -196,8 +236,8 @@ function TokenRow({
               second={multiple ? "Anything using them stops working at once." : "Anything using it stops working at once."}
               tone="danger"
             >
-              {remove && !group.clientId ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><Button tone="danger" disabled={practice} onClick={removeAll}>Remove all {group.count}</Button><Button tone="outlined" onClick={() => setRemove(false)}>Cancel</Button></div></div> : null}
-              {remove && group.clientId ? (
+              {remove && !(group.clientId && group.incomplete) ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><Button tone="danger" disabled={practice || removingAll} onClick={removeAll}>Remove all {group.count}</Button><Button tone="outlined" onClick={() => setRemove(false)}>Cancel</Button></div></div> : null}
+              {remove && group.clientId && group.incomplete ? (
                 <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}>
                   <p>Remove {group.name}? Anything using it stops working at once.</p>
                   <form action={revokeOwnerTokenAction} className="rr-g-buttons">
@@ -215,7 +255,7 @@ function TokenRow({
           ) : group.count === 1 && group.tokens[0] ? (
             <RemoveOne token={group.tokens[0]} name={group.name} practice={practice} />
           ) : null}
-          {groupError ? <div role="status"><p>Some tokens could not be removed. Try again to check which are left.</p><TryAgain /><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
+          {groupError ? <div role="status"><p>{groupError.split("\n")[0]}</p><TryAgain /><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
           {group.incomplete ? (
             <>
             <p className="rr-g-second">
