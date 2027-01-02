@@ -189,8 +189,8 @@ importers:
         specifier: ^1.66.1
         version: 1.66.1
       '@tnunamak/gozar':
-        specifier: 0.9.2
-        version: 0.9.2
+        specifier: 0.10.0
+        version: 0.10.0
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -541,8 +541,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@tnunamak/gozar@0.9.2':
-    resolution: {integrity: sha512-KQ09AfPn+QA71D4aeXAnGar5icVTry6IMinIGb2s1nJLa2CKBhqDdxqeJsex8XPsYqwta7jrWsMdRtaaGKMuOg==}
+  '@tnunamak/gozar@0.10.0':
+    resolution: {integrity: sha512-skvU9Mem0bpg8vyEuWyn6hDgcO1xrs7XqkxydoqiPENu6/cAhTLaNgQFbmX2w/ixc3Li0Kk2o695XylvcQ28Sw==}
     engines: {node: '>=22.13'}
     hasBin: true
     peerDependencies:
@@ -948,7 +948,7 @@ snapshots:
     dependencies:
       playwright: 1.66.1
 
-  '@tnunamak/gozar@0.9.2': {}
+  '@tnunamak/gozar@0.10.0': {}
 
   '@types/node@26.6.12':
     dependencies:

@@ -53,7 +53,7 @@
     "verify": "npm run typecheck && npm run check && npm run check:noUnnecessaryConditions-expiry && npm test && npm run artifact:verify"
   },
   "dependencies": {
-    "@pdpp/connector-protocol": "0.0.1"
+    "@pdpp/connector-protocol": "2.10.2"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
