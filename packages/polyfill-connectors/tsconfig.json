@@ -46,7 +46,6 @@
   },
   "include": [
     "src/**/*.ts",
-    "connectors/google-messages/**/*.ts",
     "bin/**/*.ts",
     "bench/**/*.ts",
     "types/**/*.d.ts"
@@ -54,6 +53,6 @@
   // __fixtures__/ holds hand-crafted HTML/JSON used by parser tests; they
   // aren't TypeScript. fixtures/ holds gitignored live captures. Connector
   // tests are owned by the canonical data-connectors checkout; this consumer
-  // typechecks only the remaining Google Messages source and shared helpers.
+  // typechecks only the shared helpers.
   "exclude": ["node_modules", "fixtures", "**/__fixtures__", "**/*.test.ts"]
 }

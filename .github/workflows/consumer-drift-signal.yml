@@ -171,8 +171,8 @@ jobs:
           # FIXED_INPUTS and absent from dist/), biome.jsonc and tsconfig.json (lint/editor
           # config, not build inputs — tsconfig.BUILD.json IS a build input and stays
           # guarded), and the scripts/ files that are not scripts/build.ts. A test-only or
-          # lint-config-only edit no longer blocks merges; a change to any packed source,
-          # artifact.json, or a vendored connector tree still fails the gate.
+          # lint-config-only edit no longer blocks merges; a change to any packed source
+          # or artifact.json still fails the gate.
           #
           # Every exclude here names a FILE or a leaf glob, never a directory that contains a
           # packed input. Git pathspec exclusion is not order-sensitive and a later positive

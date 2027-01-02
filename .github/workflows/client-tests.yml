@@ -252,7 +252,7 @@ jobs:
         run: |
           pnpm --filter @pdpp/connector-protocol run build
           node --import tsx scripts/test-scratch/run-command.ts -- node --import tsx --test \
-            'packages/polyfill-connectors/connectors/**/*.test.ts' 'packages/polyfill-connectors/src/*.test.ts'
+            'packages/polyfill-connectors/src/*.test.ts'
 
       - name: Test the e2e disk floor
         env:
