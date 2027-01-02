@@ -103,8 +103,8 @@ export interface InsertOrReplayRejectionInput {
 export interface MarkAcceptedRecordRejectionStaleInput {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
-  readonly rawLine: Buffer;
-  readonly recordKey?: string | null;
+  /** Every accepted line of the request, in line order. Never empty. */
+  readonly lines: readonly { readonly rawLine: Buffer; readonly recordKey: string | null }[];
   readonly runId?: string | null;
   readonly stream: string;
 }
@@ -496,21 +496,18 @@ async function markAcceptedRecordRejectionsStale(
   if (!(connectorInstanceId && dependencies.markAcceptedRecordRejectionsStale)) {
     return;
   }
-  for (const [recordIndex, result] of results.entries()) {
+  const lines = parsedInputs.flatMap(({ parsedRecord, rawLine }, recordIndex) => {
+    const result = results[recordIndex];
     // A conflict stored nothing, so it says nothing about an earlier rejection of the same line.
-    if (result.failure !== null || result.outcome === "conflict") {
-      continue;
-    }
-    const input = parsedInputs[recordIndex];
-    if (!input) {
-      continue;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: Accepted-line stale markers must preserve ingest order with host-side effects.
+    return !result || result.failure !== null || result.outcome === "conflict"
+      ? []
+      : [{ rawLine, recordKey: recordKeyFromParsedRecord(parsedRecord) }];
+  });
+  if (lines.length > 0) {
     await dependencies.markAcceptedRecordRejectionsStale({
       connectorId,
       connectorInstanceId,
-      rawLine: input.rawLine,
-      recordKey: recordKeyFromParsedRecord(input.parsedRecord),
+      lines,
       runId: runId ?? null,
       stream: streamName,
     });
@@ -834,9 +831,8 @@ export async function executeRecordsIngest(
 
   // At least one line failed systemically (retryable: true) — a storage or
   // coordination failure that never proved that line's OWN data invalid.
-  // This is thrown AFTER every per-record write already ran to completion
-  // (each record's durable write is its own independent transaction; a later
-  // record's failure never rolls back an earlier one), so any records that
+  // This is thrown AFTER the saves ended (in groups or one by one; a later
+  // failure never rolls back an earlier group), so any records that
   // committed durably or failed permanently in the SAME batch stay exactly
   // as they are — this only changes what the HTTP RESPONSE reports. A caller
   // that trusts a 2xx status as its success signal (the runtime's ingest

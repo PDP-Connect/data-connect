@@ -206,7 +206,7 @@ test("the response says what each line did, and a conflict is accepted", async (
         { failure: { code: "invalid_record_identity", message: "no", retryable: false } },
       ],
       insertOrReplayRejection: ({ code, inputIndex }) => ({ code, input_index: inputIndex, receipt_id: `r${inputIndex}` }),
-      markAcceptedRecordRejectionsStale: ({ recordKey }) => stale.push(Number(recordKey)),
+      markAcceptedRecordRejectionsStale: ({ lines }) => stale.push(...lines.map(({ recordKey }) => Number(recordKey))),
     }
   );
   assert.deepEqual(envelope.outcomes, ["applied", "rejected", "conflict", "unchanged", "rejected"]);

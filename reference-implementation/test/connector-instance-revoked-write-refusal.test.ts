@@ -130,7 +130,7 @@ for (const status of ["active", "draft"]) {
       const outcome = await ingestRecord(storageTarget, recordEnvelope(`rec_${status}`), {
         requireConnectionAdmission: true,
       });
-      assert.deepEqual(outcome, { accepted: true, changed: true, version: 1 });
+      assert.deepEqual(outcome, { accepted: true, changed: true, resetGeneration: "0", version: 1 });
     } finally {
       closeDb();
     }

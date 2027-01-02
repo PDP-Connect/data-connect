@@ -5,7 +5,7 @@
  * What one record costs on disk in PostgreSQL, table by table and index by index.
  *
  * Writes invented messages (about 400 bytes of JSON) through the server's own device write path
- * (`ingestDeviceRecords`, then `maintainDeviceRecordIndexes`), then a second version of each that only adds two
+ * (`ingestDeviceRecords`, then `maintainBatchRecordIndexes`), then a second version of each that only adds two
  * fields, and prints bytes per record after each of the two passes. Run the same command before and after a change.
  *
  *   node scripts/provision-test-database.ts postgresql://postgres@127.0.0.1:55447/<empty scratch database>
@@ -37,7 +37,7 @@ import {
   runPostgresRunHistoryIndexMaintenance,
 } from "../server/postgres-storage.ts";
 import { assertTestDatabaseMarker, createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
-import { ingestDeviceRecords, maintainDeviceRecordIndexes } from "../server/records.ts";
+import { ingestDeviceRecords, maintainBatchRecordIndexes } from "../server/records.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { withFixtureSourceDeclaration } from "../test/helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "../test/helpers/postgres-test-urls.ts";
@@ -216,10 +216,10 @@ async function writeShare(worker: number, version: 1 | 2): Promise<{ save: numbe
     const searchStarted = performance.now();
     save += searchStarted - saveStarted;
     if (!args["no-words"] || vectors > 0) {
-      await maintainDeviceRecordIndexes(
+      await maintainBatchRecordIndexes(
         target,
         records.map((record, index) => ({ inputIndex: start + index, record, version: versions[index] as number })),
-        { attemptContext, concurrency: 4 } as unknown as Parameters<typeof maintainDeviceRecordIndexes>[2]
+        { attemptContext, concurrency: 4 } as unknown as Parameters<typeof maintainBatchRecordIndexes>[2]
       );
       search += performance.now() - searchStarted;
     }

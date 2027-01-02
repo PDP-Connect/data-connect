@@ -745,7 +745,7 @@ test("device ingest preflight rejects before reservation while an accepted repla
       // Fire-and-forget derived indexing means embed-time side effects can
       // no longer race the durable-write/accept decision for the SAME
       // attempt (see processDeviceIngestBatch's fire-and-forget use of
-      // enqueueDeviceIndexMaintenance) — manifest/model drift is exercised
+      // enqueueBatchIndexMaintenance) — manifest/model drift is exercised
       // explicitly BETWEEN calls below instead of as an embed side effect.
     },
     model: () => model,
@@ -1888,7 +1888,7 @@ test("device batch's derived (embedding) section does not block a same-instance 
         // allowed to overwrite the index after the direct writer's correct
         // publication, this would read "device blocked" instead of "direct
         // after device" — the derived-index staleness race this test
-        // exists to rule out (see `enqueueDeviceIndexMaintenance`'s header
+        // exists to rule out (see `enqueueBatchIndexMaintenance`'s header
         // in records.ts). Awaiting `batch` above already waited for the
         // device batch's own index-lane job to finish (the route awaits it
         // before responding 201), so no extra drain is needed here.

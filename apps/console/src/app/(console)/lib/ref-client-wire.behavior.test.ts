@@ -447,3 +447,15 @@ test("getRunStatus keeps an unknown status; it is not read as a run still in pro
 
   assert.equal(status?.status, "unknown");
 });
+
+test("no folder is offered while a newer file upload has the import page", async (t) => {
+  const client = await loadRefClient();
+  const current = { id: "kept", state: "opened", files: [] };
+  let upload: Record<string, unknown> = current;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ current, upload }));
+  assert.equal((await client.getConnectionUploadSummary("cin")).canAddFolder, true);
+  for (const state of ["uploading", "complete", "invalid", "wrong_key", "retry_needed"]) {
+    upload = { id: "newer", state, files: [] };
+    assert.equal((await client.getConnectionUploadSummary("cin")).canAddFolder, false, state);
+  }
+});

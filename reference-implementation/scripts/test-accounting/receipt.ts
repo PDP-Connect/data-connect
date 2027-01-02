@@ -94,6 +94,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "blob publication reports a retryable conflict when reclamation wins its FK lock",
   "PostgreSQL device-ingest conformance: a cleared stream stays cleared when a half saved batch starts again",
   "PostgreSQL device-ingest conformance: a damaged record in a long batch",
+  "PostgreSQL device-ingest conformance: a declaration that changes after the reservation",
   "PostgreSQL device-ingest conformance: a late save cannot move the prefix of a restarted batch",
   "PostgreSQL device-ingest conformance: a long batch is announced with one read of the subscriptions",
   "PostgreSQL device-ingest conformance: a long batch stores what the same records store one by one",

@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The batch optimization must not move acquisition provenance after the whole
- * request. The route's observable sequence is store(record), provenance(record),
- * then the next record's store.
+ * The route names the artifact that the records came from once, before it saves anything, and hands it to the save of
+ * every record, so that a record and its origin are saved together. The saves keep the order of the lines.
  */
 
 import assert from "node:assert/strict";
@@ -60,36 +59,25 @@ function makeResponse(): FakeResponse {
   return response;
 }
 
-test("rs.records.ingest preserves store/provenance order inside a batch", async () => {
+test("rs.records.ingest looks up the artifact once and gives it to the save of the batch", async () => {
   const events: string[] = [];
   const { app, routes } = makeApp();
   const ctx = {
     buildMutationContext: () => ({ traceId: "trace-1" }),
     emitMutationEvent: async () => undefined,
     emitMutationRequested: async () => undefined,
-    getAcquisitionBatchForIngest: async () => ({
-      acquisitionMethod: "manual_upload",
-      batchId: "batch-1",
-    }),
+    getAcquisitionBatchForIngest: () => {
+      events.push("look up the artifact");
+      return Promise.resolve({ acquisitionMethod: "manual_upload", batchId: "batch-1" });
+    },
     ingestRecord: () => Promise.reject(new Error("single-record fallback must not run")),
-    ingestRecords: async (
+    ingestRecords: (
       _target: unknown,
       records: readonly Record<string, unknown>[],
-      afterRecord?: (record: Record<string, unknown>, outcome: unknown) => Promise<void>
+      options?: { provenance?: { acquisitionMethod: string; batchId: string } }
     ) => {
-      const outcomes: Array<{ accepted: true; changed: true }> = [];
-      for (const record of records) {
-        const key = String(record.id);
-        events.push(`store:${key}`);
-        const outcome = { accepted: true as const, changed: true as const };
-        outcomes.push(outcome);
-        // biome-ignore lint/performance/noAwaitInLoops: The oracle asserts the required per-record ordering.
-        await afterRecord?.(record, outcome);
-      }
-      return outcomes;
-    },
-    recordAcquisitionProvenance: ({ recordKey }: { recordKey: string }) => {
-      events.push(`provenance:${recordKey}`);
+      events.push(`save ${records.map(({ id }) => id)} from ${JSON.stringify(options?.provenance)}`);
+      return Promise.resolve(records.map(() => ({ accepted: true, changed: true })));
     },
     rejectMutation: (_res: unknown, _req: unknown, _ctx: unknown, err: Error) => Promise.reject(err),
     requireOwner: (_req: unknown, _res: unknown, next: () => unknown) => next(),
@@ -125,7 +113,10 @@ test("rs.records.ingest preserves store/provenance order inside a batch", async 
     response
   );
 
-  assert.deepEqual(events, ["store:r1", "provenance:r1", "store:r2", "provenance:r2"]);
+  assert.deepEqual(events, [
+    "look up the artifact",
+    'save r1,r2 from {"acquisitionMethod":"manual_upload","batchId":"batch-1"}',
+  ]);
   assert.deepEqual(response.body, {
     errors: [],
     outcomes: ["applied", "applied"],

@@ -21,6 +21,8 @@ export interface DeviceAttemptStreamFacts {
 }
 
 export interface DeviceAttemptContext {
+  /** Which stored declaration the facts were read from. Each save checks that it is still the stored one. */
+  readonly declarationRevision: string | null;
   readonly manifestFingerprint: string;
   readonly retiredCoverageDiagnostic: boolean;
   readonly semanticCapabilityIdentity: string;

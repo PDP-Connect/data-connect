@@ -211,6 +211,7 @@ import {
   getAcceptedDeclarationDigest,
   getCimdDocument,
   getConfiguredNativeManifest,
+  getConnectorDeclaration,
   getConnectorManifest,
   getReadableConnectorManifest,
   getCumulativeClientAccessForPackage,
@@ -465,7 +466,7 @@ import {
   deleteConnectionRecordRowsSqlite,
   deleteRecord,
   drainConnectorInstanceIndexWork,
-  enqueueDeviceIndexMaintenance,
+  enqueueBatchIndexMaintenance,
   enumerateConnectionStreams,
   getRecord,
   getRecordAcrossBindings,
@@ -476,7 +477,7 @@ import {
   ingestRecords,
   listAllStreams,
   listStreamsAcrossBindings,
-  maintainDeviceRecordIndexes,
+  maintainBatchRecordIndexes,
   prepareDeviceFinalRecords,
   putSyncState,
   putSyncStateChanges,
@@ -8009,7 +8010,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resumeEnrollment: isPostgresStorageBackend() ? resumePostgresEnrollment : resumeSqliteEnrollment,
     readSignedInPerson: async (req: unknown) =>
       ownerAuth.enabled ? ((await readAuthorityDeps.readSession(req as ReadAuthorityRequest))?.sub ?? null) : null,
-    enqueueDeviceIndexMaintenance,
+    enqueueBatchIndexMaintenance,
     ensureReferenceConnectorCatalogEntry,
     generateReferenceSecret,
     generateSpineId,
@@ -8028,9 +8029,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     hashDeviceSecret,
     ingestDeviceRecords,
     insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
+    getConnectorDeclaration,
     isDeviceSemanticAttemptSupported: () =>
       supportsDeviceSemanticAttemptDeadline() || canDeferUnavailableDeviceSemanticWork(),
-    maintainDeviceRecordIndexes,
+    maintainBatchRecordIndexes,
     makeConnectorInstanceSourceBindingKey,
     pdppError,
     prepareDeviceFinalRecords,
@@ -8735,19 +8737,18 @@ function buildRsApp(opts: ServerOpts = {}) {
     ingestRecord: (
       target: unknown,
       record: unknown,
-      options?: { requireConnectionAdmission?: boolean; runId?: string | null }
+      options?: Parameters<typeof ingestRecord>[2]
     ) =>
       ingestRecord(target as Parameters<typeof ingestRecord>[0], record as Parameters<typeof ingestRecord>[1], options),
     ingestRecords: (
       target: unknown,
       records: readonly unknown[],
-      afterRecord: ((record: unknown, outcome: unknown) => Promise<void>) | undefined,
-      options?: { requireConnectionAdmission?: boolean; runId?: string | null }
+      options?: Parameters<typeof ingestRecords>[3]
     ) =>
       ingestRecords(
         target as Parameters<typeof ingestRecords>[0],
         records as Parameters<typeof ingestRecords>[1],
-        afterRecord,
+        undefined,
         options
       ),
     insertOrReplayRecordRejection: async ({
@@ -8785,9 +8786,8 @@ function buildRsApp(opts: ServerOpts = {}) {
       auditTraceId: string | null;
       connectorId: string;
       connectorInstanceId: string;
+      lines: readonly { readonly rawLine: Buffer; readonly recordKey: string | null }[];
       ownerSubjectId: string;
-      rawLine: Buffer;
-      recordKey?: string | null;
       runId?: string | null;
       stream: string;
     }) => await markAcceptedRecordRejectionsStale(input),
@@ -8811,11 +8811,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
-    recordAcquisitionProvenance: (record: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestAcquisitionBatchStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).recordRecordProvenance?.(record),
     rejectMutation,
     rejectState,
     rejectUnsupportedCoreVersion,

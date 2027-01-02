@@ -163,7 +163,7 @@ test("SQLite: direct callers retain connector-agnostic ingest unless they opt in
   try {
     await registerConnector(manifest());
     const outcome = await ingestRecord(target("unregistered_compatibility_instance"), record("compatibility"));
-    assert.deepEqual(outcome, { accepted: true, changed: true, version: 1 });
+    assert.deepEqual(outcome, { accepted: true, changed: true, resetGeneration: "0", version: 1 });
   } finally {
     closeDb();
   }
@@ -238,7 +238,7 @@ for (const status of ["active", "draft", "paused"]) {
       const outcome = await ingestRecord(target(connectorInstanceId), record(status), {
         requireConnectionAdmission: true,
       });
-      assert.deepEqual(outcome, { accepted: true, changed: true, version: 1 });
+      assert.deepEqual(outcome, { accepted: true, changed: true, resetGeneration: "0", version: 1 });
     } finally {
       closeDb();
     }
@@ -257,7 +257,7 @@ test("SQLite: active connection with running run is admitted", async () => {
       requireConnectionAdmission: true,
       runId,
     });
-    assert.deepEqual(outcome, { accepted: true, changed: true, version: 1 });
+    assert.deepEqual(outcome, { accepted: true, changed: true, resetGeneration: "0", version: 1 });
   } finally {
     closeDb();
   }
@@ -399,7 +399,7 @@ test("SQLite: release-before-cancel central race preserves the committed write",
       runId,
     });
     terminalizeSqliteRun(connectorInstanceId, runId);
-    assert.deepEqual(outcome, { accepted: true, changed: true, version: 1 });
+    assert.deepEqual(outcome, { accepted: true, changed: true, resetGeneration: "0", version: 1 });
     assert.equal(sqliteRecordCount(connectorInstanceId), 1);
   } finally {
     closeDb();
@@ -411,6 +411,8 @@ async function seedPostgres(connectorInstanceId: string) {
     "INSERT INTO connectors(connector_id, manifest, created_at) VALUES($1, $2::jsonb, $3) ON CONFLICT(connector_id) DO NOTHING",
     [CONNECTOR_ID, JSON.stringify(manifest()), NOW]
   );
+  // Each test stores the declaration anew, without registerConnector: forget the one from the test before.
+  postgresRecordsModule.invalidatePostgresRecordManifestCache(CONNECTOR_ID);
   const store = createPostgresConnectorInstanceStore();
   await store.upsert({
     connectorId: CONNECTOR_ID,
@@ -552,6 +554,8 @@ test("Postgres: transaction-native admission holds the connector row against a c
           ) {
             return;
           }
+          // Only the first attempt waits: a save that is prepared again gets here a second time.
+          postgresRecordsModule.__setPostgresAdmissionLockedPhaseHookForTest(null);
           resolve();
           await new Promise<void>((resume) => {
             releaseWriter = resume;

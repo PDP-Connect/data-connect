@@ -56,12 +56,13 @@ let seedCounter = 0
 /** How many connections fill at the same time. */
 const LANES = 3
 /**
- * These update one row per source for every row added, which in one large insert grows with the square of its size.
+ * These keep counts while rows are added. The last one updates one row per source for every row added, which in one
+ * large insert grows with the square of its size.
  * They are off during the fill; the server's own maintenance then counts everything, as it does after an upgrade.
  */
 const BOOKKEEPING = [
-  ["records", "pdpp_source_revision_records"],
-  ["records", "pdpp_record_live_counts"],
+  ["records", "pdpp_source_revision_records_insert"],
+  ["records", "pdpp_record_live_counts_insert"],
   ["spine_events", "pdpp_source_revision_spine_events"],
 ] as const
 const text = (length: number): string => {

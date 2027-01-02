@@ -13,6 +13,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { formatCount } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE } from "../../../history/day-cut.ts";
+import type { SpineEvent } from "../../../lib/ref-client.ts";
+import { getArrivedSoFar } from "../../../lib/run-progress.ts";
 import { formatBytes } from "../../../sources/add/connect-copy.ts";
 import { sha256OfStream } from "@/lib/ask/engine/sha256.ts";
 import { continueAfterLostConnection, keepScreenOn, retryBusyUpload } from "./continue-upload.ts";
@@ -22,6 +24,8 @@ import { fileUploadSyncStartError, otherSyncInTheWay } from "./file-upload-sync-
 
 const START_REQUEST_MS = 20_000;
 const START_STATUS_MS = 8000;
+const ADDED_READ_MS = 30_000;
+const ADDED_READ_FAILURES = 3;
 const STREAM_TYPE = "application/vnd.pdpp.manual-upload";
 
 interface FileProgress {
@@ -306,6 +310,35 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     const timer = window.setInterval(() => { void refresh(url); }, 2000);
     return () => { abort.abort(); window.clearInterval(timer); };
   }, [connection, paused, runId, readyId]);
+
+  // What the run has stored so far. A run too long to read whole shows no count rather than a low one.
+  const [added, setAdded] = useState<{ runId: string; count: number | null } | null>(null);
+  useEffect(() => {
+    if (!runId || paused) return;
+    const abort = new AbortController();
+    let timer: number | undefined;
+    let failures = 0;
+    async function read(id: string) {
+      try {
+        const timeline = await request<{ data?: SpineEvent[]; truncated?: boolean; next_cursor?: string | null }>(
+          `/_ref/runs/${encodeURIComponent(id)}/timeline?limit=5000`, { signal: abort.signal });
+        const whole = !(timeline.truncated || timeline.next_cursor);
+        const kinds = Array.isArray(timeline.data) ? getArrivedSoFar(timeline.data, whole) : null;
+        if (!abort.signal.aborted) setAdded({ runId: id, count: kinds?.reduce((sum, kind) => sum + kind.count, 0) ?? null });
+        // A run only grows, so a run too long to read now stays too long.
+        if (!whole) return;
+        failures = 0;
+      } catch {
+        // Keep the last count; the next read may succeed, unless they keep failing.
+        failures += 1;
+        if (failures >= ADDED_READ_FAILURES) return;
+      }
+      if (!abort.signal.aborted) timer = window.setTimeout(() => { void read(id); }, ADDED_READ_MS);
+    }
+    void read(runId);
+    return () => { abort.abort(); window.clearTimeout(timer); };
+  }, [paused, runId]);
+  const addedSoFar = added && added.runId === runId ? added.count : null;
 
   function applySnapshot(result: Snapshot) {
     const selected = result.unfinished ?? result.run_upload ?? result.upload;
@@ -710,6 +743,6 @@ export function useConnectionFileUpload({ connectionId, connectorId, displayName
     }
   }
 
-  return { busy: busy || loading, sending, saving, starting, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
+  return { addedSoFar, busy: busy || loading, sending, saving, starting, checking, checkedFiles, current, earlier, folderReuse, needsPrimary, storedBytes,
     connection, error, loading, loadFailed, otherSync, paused, prepareFolderResume, ready, retryLoad, stopForNow, submit, syncSaved, updateReceipt, upload };
 }

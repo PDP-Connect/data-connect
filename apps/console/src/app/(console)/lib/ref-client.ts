@@ -2969,12 +2969,17 @@ export async function getConnectionUploadSummary(connectionId: string) {
   };
   const pending = result.upload;
   const pendingFolder = pending && ["uploading", "complete", "invalid"].includes(pending.state) && receiptHasFolder(pending) ? pending : null;
+  // A file still being read takes its folder once it is read; the pages link to that step from now on.
+  const folderNext = pending?.state === "ready" && !receiptHasFolder(pending);
+  // A newer file that is not through yet owns the import page, so a folder link would open something else.
+  const newerFile = pending && ["uploading", "complete", "invalid", "wrong_key", "retry_needed"].includes(pending.state) && !receiptHasFolder(pending);
   const pendingFiles = pendingFolder?.files?.slice(pendingFolder.reused_primary ? 1 : 0) ?? [];
   return {
     saved: Boolean(result.current || (pending && ["ready", "opened", "wrong_key", "retry_needed"].includes(pending.state))),
     currentFile: result.current?.primary_name,
     unfinishedFile: pending?.state === "uploading" ? pending.primary_name : undefined,
-    canAddFolder: result.current?.state === "opened" && !receiptHasFolder(result.current),
+    canAddFolder: result.current?.state === "opened" && !receiptHasFolder(result.current) && !newerFile,
+    folderNext,
     unfinishedFolder: pendingFolder ? {
       received: pendingFolder.folder?.received_bytes ?? pendingFiles.reduce((sum, file) => sum + file.offset, 0),
       total: pendingFolder.folder ? pendingFolder.folder.total_bytes - (pendingFolder.folder.omitted_bytes ?? 0) : pendingFiles.reduce((sum, file) => sum + file.size, 0),

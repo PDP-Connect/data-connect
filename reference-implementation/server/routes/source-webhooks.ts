@@ -107,7 +107,7 @@ export interface MountRefSourceWebhooksContext {
   ingestRecord: (
     target: { connector_id: string; connector_instance_id: string },
     record: Record<string, unknown>,
-    options: { requireConnectionAdmission: true }
+    options: { requireConnectionAdmission: true; requireDeclaredStream: true }
   ) => unknown | Promise<unknown>;
   parseSourceWebhookSecrets: () => SourceWebhookSecretsMap;
   pdppError: (res: unknown, status: number, code: string, message: string | undefined) => unknown;
@@ -174,6 +174,7 @@ export function mountRefSourceWebhooks(app: AppLike, ctx: MountRefSourceWebhooks
                 ingestRecord: (cid, cii, record) =>
                   ctx.ingestRecord({ connector_id: cid, connector_instance_id: cii || connectorInstanceId }, record, {
                     requireConnectionAdmission: true,
+                    requireDeclaredStream: true,
                   }),
               }
             );

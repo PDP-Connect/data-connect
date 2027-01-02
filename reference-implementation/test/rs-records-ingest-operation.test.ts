@@ -937,7 +937,7 @@ test("rs.records.ingest hosted mode marks accepted replay bytes stale with bound
       markAcceptedRecordRejectionsStale: (input) => {
         acceptedMarks.push({
           ...input,
-          rawLine: input.rawLine.toString("utf8"),
+          lines: input.lines.map(({ rawLine, recordKey }) => ({ rawLine: rawLine.toString("utf8"), recordKey })),
         });
       },
     })
@@ -949,8 +949,7 @@ test("rs.records.ingest hosted mode marks accepted replay bytes stale with bound
     {
       connectorId: "gmail",
       connectorInstanceId: "cin_gmail_work",
-      rawLine: '{"key":"ok","data":{"id":"ok"}}',
-      recordKey: "ok",
+      lines: [{ rawLine: '{"key":"ok","data":{"id":"ok"}}', recordKey: "ok" }],
       runId: "run_acceptance_probe",
       stream: "messages",
     },

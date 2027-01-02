@@ -6,10 +6,13 @@
  * as every record write.
  *
  * `record_live_counts` holds, per connection and stream, the number of records
- * with `deleted = false`. Row triggers on `records` apply each write's change:
+ * with `deleted = false`. Triggers on `records` apply each write's change:
  * a new or revived live record adds one, a live record tombstoned, deleted or
  * moved away subtracts one, and an update that keeps a record live and in place
- * changes nothing. Because the database applies the change, every writer that
+ * changes nothing. On PostgreSQL they run once for each statement, so a save of
+ * many records updates a count once: every update leaves an old row version
+ * behind, and while a backup runs none of them can be removed. SQLite has row
+ * triggers only, and keeps no old versions. Because the database applies the change, every writer that
  * touches `records` keeps the count exact, including repairs and scripts.
  *
  * A count is trusted only for a connection whose `record_live_count_seeds`
@@ -244,8 +247,20 @@ export function countSqliteLiveRecords(
   }));
 }
 
-const POSTGRES_TRIGGER = "pdpp_record_live_counts";
+/** The trigger of the version before statement triggers. */
+const POSTGRES_ROW_TRIGGER = "pdpp_record_live_counts";
+const POSTGRES_INSERT_TRIGGER = "pdpp_record_live_counts_insert";
+const POSTGRES_UPDATE_TRIGGER = "pdpp_record_live_counts_update";
+const POSTGRES_DELETE_TRIGGER = "pdpp_record_live_counts_delete";
 const POSTGRES_TRUNCATE_TRIGGER = "pdpp_record_live_counts_truncate";
+const POSTGRES_TRIGGERS = [
+  POSTGRES_INSERT_TRIGGER,
+  POSTGRES_UPDATE_TRIGGER,
+  POSTGRES_DELETE_TRIGGER,
+  POSTGRES_TRUNCATE_TRIGGER,
+] as const;
+/** As a SQL list: this module's own triggers, which a repair of a drifted function may drop. */
+const OWN_TRIGGERS_SQL = [POSTGRES_ROW_TRIGGER, ...POSTGRES_TRIGGERS].map((name) => `('records', '${name}')`).join(", ");
 const POSTGRES_FUNCTIONS = [
   "pdpp_record_live_count_apply",
   "pdpp_record_live_count_row",
@@ -264,19 +279,31 @@ function postgresFunctionBodies(scope: SystemScope) {
       VALUES (instance_id, stream_name, delta)
       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET live_count = c.live_count + EXCLUDED.live_count;
     `,
+    // The name says "row" because an older version of the server must find it. When one starts on this database, it
+    // replaces this body with its row body and adds its row trigger. The statement triggers below then run that row
+    // body, which finds no row and changes nothing, so a write is never counted twice
+    // (test/save-triggers-version-change.postgres.test.ts).
     row: `
     BEGIN
-      IF TG_OP = 'UPDATE'
-         AND OLD.deleted IS NOT DISTINCT FROM NEW.deleted
-         AND OLD.connector_instance_id IS NOT DISTINCT FROM NEW.connector_instance_id
-         AND OLD.stream IS NOT DISTINCT FROM NEW.stream THEN
-        RETURN NULL;
-      END IF;
-      IF TG_OP <> 'INSERT' AND NOT OLD.deleted THEN
-        PERFORM pdpp_record_live_count_apply(OLD.connector_instance_id, OLD.stream, -1);
-      END IF;
-      IF TG_OP <> 'DELETE' AND NOT NEW.deleted THEN
-        PERFORM pdpp_record_live_count_apply(NEW.connector_instance_id, NEW.stream, 1);
+      IF TG_OP = 'INSERT' THEN
+        PERFORM pdpp_record_live_count_apply(d.connector_instance_id, d.stream, d.delta) FROM (
+          SELECT connector_instance_id, stream, COUNT(*) AS delta FROM new_rows WHERE NOT deleted
+           GROUP BY connector_instance_id, stream ORDER BY connector_instance_id, stream
+        ) d;
+      ELSIF TG_OP = 'DELETE' THEN
+        PERFORM pdpp_record_live_count_apply(d.connector_instance_id, d.stream, d.delta) FROM (
+          SELECT connector_instance_id, stream, -COUNT(*) AS delta FROM old_rows WHERE NOT deleted
+           GROUP BY connector_instance_id, stream ORDER BY connector_instance_id, stream
+        ) d;
+      ELSIF TG_OP = 'UPDATE' THEN
+        PERFORM pdpp_record_live_count_apply(d.connector_instance_id, d.stream, d.delta) FROM (
+          SELECT connector_instance_id, stream, SUM(one)::bigint AS delta FROM (
+            SELECT connector_instance_id, stream, 1 AS one FROM new_rows WHERE NOT deleted
+            UNION ALL
+            SELECT connector_instance_id, stream, -1 FROM old_rows WHERE NOT deleted
+          ) moved
+           GROUP BY connector_instance_id, stream HAVING SUM(one) <> 0 ORDER BY connector_instance_id, stream
+        ) d;
       END IF;
       RETURN NULL;
     END;
@@ -387,6 +414,9 @@ async function installPostgresRecordLiveCountsInTransaction(
     }
   }
   const before = await postgresTriggerFingerprint(client);
+  // The row triggers of the version before this one counted every write, and the lock above lets none in between: the
+  // seeds stay, and no source is counted again.
+  const countedByRowTriggers = await postgresRowTriggersCounted(client);
   await client.query(`
     DO $do$
     DECLARE
@@ -441,8 +471,7 @@ async function installPostgresRecordLiveCountsInTransaction(
                  JOIN pg_class c ON c.oid = t.tgrelid
                  JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE t.oid = d.objid AND n.nspname = current_schema()
-                  AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
-                                                ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))))
+                  AND (c.relname, t.tgname) IN (${OWN_TRIGGERS_SQL})))
           UNION ALL
           SELECT 'extension ' || e.extname
             FROM pg_depend d
@@ -466,8 +495,7 @@ async function installPostgresRecordLiveCountsInTransaction(
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                WHERE t.tgfoid = extra.oid AND NOT t.tgisinternal
                  AND n.nspname = current_schema()
-                 AND (c.relname, t.tgname) IN (('records', '${POSTGRES_TRIGGER}'),
-                                               ('records', '${POSTGRES_TRUNCATE_TRIGGER}'))
+                 AND (c.relname, t.tgname) IN (${OWN_TRIGGERS_SQL})
             LOOP
               EXECUTE format('DROP TRIGGER %I ON %I.%I', trig.tgname, trig.schema_name, trig.relname);
             END LOOP;
@@ -507,16 +535,25 @@ async function installPostgresRecordLiveCountsInTransaction(
     ALTER FUNCTION pdpp_record_live_count_truncate() VOLATILE CALLED ON NULL INPUT SECURITY INVOKER PARALLEL UNSAFE COST 100 NOT LEAKPROOF;
     ALTER FUNCTION pdpp_record_live_count_truncate() RESET ALL;
 
-    DROP TRIGGER IF EXISTS ${POSTGRES_TRIGGER} ON records;
-    CREATE TRIGGER ${POSTGRES_TRIGGER}
-      AFTER INSERT OR DELETE OR UPDATE OF deleted, connector_instance_id, stream ON records
-      FOR EACH ROW EXECUTE FUNCTION pdpp_record_live_count_row();
+    DROP TRIGGER IF EXISTS ${POSTGRES_ROW_TRIGGER} ON records;
+    DROP TRIGGER IF EXISTS ${POSTGRES_INSERT_TRIGGER} ON records;
+    CREATE TRIGGER ${POSTGRES_INSERT_TRIGGER}
+      AFTER INSERT ON records REFERENCING NEW TABLE AS new_rows
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_row();
+    DROP TRIGGER IF EXISTS ${POSTGRES_UPDATE_TRIGGER} ON records;
+    CREATE TRIGGER ${POSTGRES_UPDATE_TRIGGER}
+      AFTER UPDATE ON records REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_row();
+    DROP TRIGGER IF EXISTS ${POSTGRES_DELETE_TRIGGER} ON records;
+    CREATE TRIGGER ${POSTGRES_DELETE_TRIGGER}
+      AFTER DELETE ON records REFERENCING OLD TABLE AS old_rows
+      FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_row();
     DROP TRIGGER IF EXISTS ${POSTGRES_TRUNCATE_TRIGGER} ON records;
     CREATE TRIGGER ${POSTGRES_TRUNCATE_TRIGGER}
       AFTER TRUNCATE ON records
       FOR EACH STATEMENT EXECUTE FUNCTION pdpp_record_live_count_truncate();
   `);
-  if ((await postgresTriggerFingerprint(client)) !== before) {
+  if (!countedByRowTriggers && (await postgresTriggerFingerprint(client)) !== before) {
     // The triggers or functions were missing, disabled or different, so writes
     // may have been missed.
     await client.query(
@@ -550,9 +587,11 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
                      AND column_name = 'seeded_at' AND data_type = 'text' AND is_nullable = 'YES')
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
-          ($1::text, 'pdpp_record_live_count_row', 29, ARRAY['connector_instance_id','deleted','stream']::text[]),
-          ($2::text, 'pdpp_record_live_count_truncate', 32, ARRAY[]::text[])
-        ) AS expected(name, function_name, trigger_type, column_names)
+          ($1::text, 'pdpp_record_live_count_row', 4, NULL::text, 'new_rows'),
+          ($2::text, 'pdpp_record_live_count_row', 16, 'old_rows', 'new_rows'),
+          ($3::text, 'pdpp_record_live_count_row', 8, 'old_rows', NULL),
+          ($4::text, 'pdpp_record_live_count_truncate', 32, NULL, NULL)
+        ) AS expected(name, function_name, trigger_type, old_table, new_table)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_trigger t
           JOIN pg_class c ON c.oid = t.tgrelid
@@ -560,15 +599,13 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
           WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relname = 'records'
             AND t.tgname = expected.name AND NOT t.tgisinternal AND t.tgenabled = 'O'
             AND t.tgtype = expected.trigger_type AND t.tgqual IS NULL AND t.tgnargs = 0
-            AND t.tgconstraint = 0 AND t.tgoldtable IS NULL AND t.tgnewtable IS NULL
+            AND t.tgconstraint = 0 AND t.tgattr::text = ''
+            AND t.tgoldtable IS NOT DISTINCT FROM expected.old_table
+            AND t.tgnewtable IS NOT DISTINCT FROM expected.new_table
             AND p.pronamespace = c.relnamespace AND p.proname = expected.function_name AND p.pronargs = 0
-            AND ARRAY(
-              SELECT a.attname::text FROM pg_attribute a
-              WHERE a.attrelid = c.oid AND a.attnum = ANY(t.tgattr::smallint[])
-              ORDER BY a.attname::text COLLATE "C"
-            ) = expected.column_names
         )
       )
+      AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'records'::regclass AND tgname = $8::text)
       AND (SELECT count(*) FROM pg_proc p
             WHERE p.pronamespace = to_regnamespace(current_schema())
               AND p.proname IN ('pdpp_record_live_count_apply', 'pdpp_record_live_count_row',
@@ -576,9 +613,9 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
           ('pdpp_record_live_count_apply', 'text, text, bigint', 'void', 'sql',
-            ARRAY['instance_id','stream_name','delta']::text[], $3::text),
-          ('pdpp_record_live_count_row', '', 'trigger', 'plpgsql', NULL::text[], $4::text),
-          ('pdpp_record_live_count_truncate', '', 'trigger', 'plpgsql', NULL::text[], $5::text)
+            ARRAY['instance_id','stream_name','delta']::text[], $5::text),
+          ('pdpp_record_live_count_row', '', 'trigger', 'plpgsql', NULL::text[], $6::text),
+          ('pdpp_record_live_count_truncate', '', 'trigger', 'plpgsql', NULL::text[], $7::text)
         ) AS expected(name, args, return_type, language, arg_names, body)
         WHERE NOT EXISTS (
           SELECT 1 FROM pg_proc p
@@ -594,8 +631,37 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
             AND p.proparallel = 'u' AND p.procost = 100 AND p.prorows = 0 AND NOT p.proleakproof
         )
       )
-    ) AS current`, [POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER, bodies.apply, bodies.row, bodies.truncate]);
+    ) AS current`, [...POSTGRES_TRIGGERS, bodies.apply, bodies.row, bodies.truncate, POSTGRES_ROW_TRIGGER]);
   return result.rows[0]?.current === true;
+}
+
+/**
+ * Whether the row triggers of the version before this one are in place and complete, so that the counts are right.
+ * The digests are of the function bodies and trigger definitions of that version, which are also in
+ * `scripts/restore-row-save-triggers.sql`.
+ */
+async function postgresRowTriggersCounted(client: RecordLiveCountsPostgres): Promise<boolean> {
+  const { rows } = await client.query<{ counted: boolean }>(
+    `SELECT (
+       (SELECT count(*) FROM pg_trigger t
+         WHERE t.tgrelid = 'records'::regclass AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgqual IS NULL
+           AND (t.tgname, t.tgtype, t.tgfoid) IN (
+             ($1, 29, to_regprocedure('pdpp_record_live_count_row()')),
+             ($2, 32, to_regprocedure('pdpp_record_live_count_truncate()')))) = 2
+       AND (SELECT array_agg(a.attname::text ORDER BY a.attname::text COLLATE "C") FROM pg_trigger t
+              JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = ANY(t.tgattr::smallint[])
+             WHERE t.tgrelid = 'records'::regclass AND t.tgname = $1)
+           = ARRAY['connector_instance_id', 'deleted', 'stream']
+       AND (SELECT count(*) FROM pg_proc p
+             WHERE p.pronamespace = to_regnamespace(current_schema())
+               AND (p.proname, md5(p.prosrc)) IN (
+                 ('pdpp_record_live_count_apply', '7ebc9a96d9a38b45c88298ffa854f804'),
+                 ('pdpp_record_live_count_row', 'ebbfe3a6694432aba41bc53102f45cc4'),
+                 ('pdpp_record_live_count_truncate', '5065528f99bfd4151c1cca6754daa6b6'))) = 3
+     ) AS counted`,
+    [POSTGRES_ROW_TRIGGER, POSTGRES_TRUNCATE_TRIGGER]
+  );
+  return rows[0]?.counted === true;
 }
 
 /** Definition and enabled state of every trigger and function the counts rely on. */
@@ -613,7 +679,7 @@ async function postgresTriggerFingerprint(client: RecordLiveCountsPostgres): Pro
          FROM pg_proc p
         WHERE p.proname = ANY($2::text[]) AND p.pronamespace = to_regnamespace(current_schema())
      ) item`,
-    [[POSTGRES_TRIGGER, POSTGRES_TRUNCATE_TRIGGER], [...POSTGRES_FUNCTIONS]]
+    [[POSTGRES_ROW_TRIGGER, ...POSTGRES_TRIGGERS], [...POSTGRES_FUNCTIONS]]
   );
   return result.rows[0]?.fingerprint ?? "[]";
 }

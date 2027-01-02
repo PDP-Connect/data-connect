@@ -127,8 +127,8 @@ function freshDb(t: TestContext): void {
 function seedActiveConnection(connectorId: string, connectorInstanceId: string): void {
   const now = new Date().toISOString();
   getDb()
-    .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?)")
-    .run(connectorId, now);
+    .prepare("INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)")
+    .run(connectorId, JSON.stringify({ streams: [{ name: STREAM }] }), now);
   getDb()
     .prepare(
       `INSERT INTO connector_instances(

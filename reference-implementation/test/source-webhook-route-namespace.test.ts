@@ -133,7 +133,7 @@ registerCompletenessCheck("source-webhook-route-namespace.test.ts");
 
 test("source webhook route ingests into the configured owner connection with admission", async () => {
   const writes: Array<{
-    options: { requireConnectionAdmission: true };
+    options: { requireConnectionAdmission: true; requireDeclaredStream: true };
     target: { connector_id: string; connector_instance_id: string };
   }> = [];
   const handler = mountHandler(
@@ -154,7 +154,7 @@ test("source webhook route ingests into the configured owner connection with adm
   assert.equal(out.statusCode, 200);
   assert.deepEqual(writes, [
     {
-      options: { requireConnectionAdmission: true },
+      options: { requireConnectionAdmission: true, requireDeclaredStream: true },
       target: { connector_id: "gmail", connector_instance_id: "cin_gmail_owner_custom_second" },
     },
   ]);

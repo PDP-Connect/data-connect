@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { __setRegisterConnectorPhaseHookForTest, getConnectorManifest, registerConnector, retainedSourceIdentityChange } from "../server/auth.ts";
+import { __setRegisterConnectorPhaseHookForTest, getConnectorDeclaration, getConnectorManifest, registerConnector, retainedSourceIdentityChange } from "../server/auth.ts";
 import { createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setLocalCollectorProfilesDirectoryForTest, __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
@@ -76,7 +76,7 @@ type IngestAttemptContext = NonNullable<NonNullable<Parameters<typeof ingestReco
 
 async function attempt(record: ReturnType<typeof payload>) {
   const context = await compileDeviceAttemptContext({
-    getConnectorManifest,
+    getConnectorDeclaration,
     getSemanticCapabilityIdentity: () => "fixture-no-semantic-index",
     isDeviceSemanticAttemptSupported: () => false,
   } as Parameters<typeof compileDeviceAttemptContext>[0], KEY, [record]);
@@ -321,7 +321,7 @@ for (const installedVersion of ["0.9.0", "2.0.0"]) {
     pin(key, pinned);
     const record = (amount: number, emitted_at: string) => ({ stream: "messages", key: "m1", data: { id: "m1", amount }, emitted_at });
     const context = (value: ReturnType<typeof record>) => compileDeviceAttemptContext({
-      getConnectorManifest,
+      getConnectorDeclaration,
       getSemanticCapabilityIdentity: () => "fixture-no-semantic-index",
       isDeviceSemanticAttemptSupported: () => false,
     } as Parameters<typeof compileDeviceAttemptContext>[0], key, [value]);

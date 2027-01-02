@@ -98,7 +98,9 @@ import {
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
+import { type RecordProvenance, recordProvenanceSqlite } from "./stores/acquisition-batch-store.ts";
 import {
+  DeclarationChangedError,
   postgresDeleteAllRecords,
   type PostgresContentErasure,
   postgresDeleteRecord,
@@ -109,8 +111,8 @@ import {
   postgresGetRecord,
   postgresGetRecordFieldWindow,
   POSTGRES_INGEST_GROUP_MAX,
-  postgresIngestDeviceRecordGroup,
-  postgresPrepareDeviceRecordGroup,
+  postgresIngestRecordGroup,
+  postgresPrepareRecordGroup,
   postgresIngestRecord,
   postgresListAllStreams,
   postgresListDatasetTopConnectorCandidates,
@@ -121,7 +123,9 @@ import {
   postgresRankFanInKeys,
   postgresReadFanInChangesWindow,
   postgresReadFanInRecordsPage,
+  withOneMoreAttempt,
   postgresReadShowsChange,
+  readPostgresRecordResetGeneration,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -317,6 +321,7 @@ interface AttemptStreamFacts {
   semanticFields?: string[];
 }
 interface AttemptContext {
+  declarationRevision?: string | null;
   streams?: Record<string, AttemptStreamFacts>;
 }
 type DeviceReservation = Record<string, unknown> & {
@@ -350,6 +355,16 @@ interface RecordIngestOptions {
    */
   requireConnectionAdmission?: boolean;
   /**
+   * The caller accepts records only for streams that the connector declares. It looked before the save; the save looks
+   * again, in its transaction. Every route that saves sent records sets it or brings the facts of a device attempt:
+   * without either, a stream that is removed meanwhile gets the defaults, which replace a first copy.
+   */
+  requireDeclaredStream?: boolean;
+  /** The artifact the records came from. Saved with each accepted record, in the same transaction. */
+  provenance?: RecordProvenance;
+  /** See `RecordIngestOutcome.resetGeneration`; search entries are published only under it. */
+  resetGeneration?: string | undefined;
+  /**
    * The run this write belongs to, when known. When present, the durable
    * mutation checks run_history for (runId, connectorInstanceId) inside the
    * same write transaction and refuses the write if the run is already
@@ -373,7 +388,7 @@ interface VersionAllocationRow {
 type DurableIngestOutcome =
   | { kind: "noop" }
   | { kind: "conflict" }
-  | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
+  | { kind: "changed"; op: "delete" | "upsert"; resetGeneration: string; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
@@ -391,6 +406,11 @@ interface RecordIngestOutcome {
   /** The size delta committed with the write (PostgreSQL); it is not added again after the commit. */
   retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
+  /**
+   * How often streams of the connection had been cleared when `version` was given out. Versions start again after a
+   * clear, so only the two together name one saved record.
+   */
+  resetGeneration?: string;
   version?: number;
 }
 type DeviceRecordPlanEntry = { inputIndex: number; record: RecordEnvelope } & Record<string, unknown>;
@@ -408,6 +428,7 @@ type RecordIngestAfterRecord = (record: RecordEnvelope, outcome: RecordIngestBat
 interface DeferredRecordIndex {
   index: number;
   record: RecordEnvelope;
+  resetGeneration: string | undefined;
   version: number;
 }
 interface IngestRecordsWithinCoordinatorResult {
@@ -1382,57 +1403,47 @@ export function drainConnectorInstanceIndexWorkForTests(timeoutMs?: number): Pro
 }
 
 /**
- * Device-exporter entry point onto the SAME per-connector-instance ordered
- * index lane every other writer uses (`scheduleRecordIndexMaintenance` for
- * direct upsert/delete, `runDeferredRecordIndexes` for HTTP batches). This is
- * NOT merely a queue for throughput — the lane's strict FIFO processing (one
- * job's operation fully completes, including its actual index write, before
- * the next job's operation even starts) is what makes "the LAST job to
- * enqueue publishes the index" equivalent to "the index reflects the CURRENT
- * durable row," with no separate version check needed: every writer enqueues
- * its own index job synchronously, immediately after its OWN durable commit,
- * and durable commits for the same key are themselves strictly ordered by
- * the connector-instance write fence (in-process key gate; on Postgres, the
- * per-record `pg_advisory_xact_lock`) — so enqueue order always matches
- * commit order. A device-exporter batch that instead ran
- * `maintainRecordIndexes` inline, decoupled from this lane, could publish a
- * STALE snapshot after a same-instance direct writer's own (correctly
- * lane-ordered) publication already ran, corrupting the derived index
- * relative to the winning durable record — this closes that gap. Callers may
+ * Entry point for batches (device and HTTP) onto the SAME per-connector-instance
+ * ordered index lane every other writer uses (`scheduleRecordIndexMaintenance`
+ * for direct upsert/delete). The lane runs one job after the other. Order
+ * alone does not decide what is published: each publication checks, in its own
+ * transaction, that the version and the clear it was prepared under are still
+ * the stored ones. Callers may
  * await the returned promise when derived state must be ready before their
  * response, or fire-and-forget it when durable acknowledgement is the
  * contract; the latter leaves the write-time dirty scope for reconcile. See
  * harden-connector-instance-write-fence-transaction-native.
  */
-export function enqueueDeviceIndexMaintenance(
+export function enqueueBatchIndexMaintenance(
   connectorInstanceId: string,
   recordCount: number,
-  operation: () => Promise<void>
+  operation: () => Promise<void>,
+  startAfter?: Promise<void>
 ): Promise<void> {
-  const waiting = deviceIndexRecordsWaiting.get(connectorInstanceId) ?? 0;
-  if (waiting > 0 && waiting + recordCount > DEVICE_INDEX_BACKLOG_MAX) {
+  const waiting = indexRecordsWaiting.get(connectorInstanceId) ?? 0;
+  if (waiting > 0 && waiting + recordCount > INDEX_BACKLOG_MAX) {
     catchUpWordsSoon(connectorInstanceId);
     return Promise.resolve();
   }
-  deviceIndexRecordsWaiting.set(connectorInstanceId, waiting + recordCount);
-  return enqueueConnectorInstanceIndexWork(connectorInstanceId, operation).finally(() => {
-    const left = (deviceIndexRecordsWaiting.get(connectorInstanceId) ?? 0) - recordCount;
+  indexRecordsWaiting.set(connectorInstanceId, waiting + recordCount);
+  return enqueueConnectorInstanceIndexWork(connectorInstanceId, operation, startAfter).finally(() => {
+    const left = (indexRecordsWaiting.get(connectorInstanceId) ?? 0) - recordCount;
     if (left > 0) {
-      deviceIndexRecordsWaiting.set(connectorInstanceId, left);
+      indexRecordsWaiting.set(connectorInstanceId, left);
     } else {
-      deviceIndexRecordsWaiting.delete(connectorInstanceId);
+      indexRecordsWaiting.delete(connectorInstanceId);
     }
   });
 }
 
 /**
- * The most device records of one connection that wait for search work with their text in memory. Records are saved
+ * The most records of one connection that wait for search work with their text in memory. Records are saved
  * faster than their text is embedded, so a long first sync would otherwise keep all of it in memory. A batch over
  * the limit is not queued: its streams are marked dirty in the transaction that saved it. Its words are read back
  * from the database at once (`catchUpWordsSoon`), its meanings by the sweep (`search-index-reconcile.ts`).
  */
-const DEVICE_INDEX_BACKLOG_MAX = 2000;
-const deviceIndexRecordsWaiting = new Map<string, number>();
+const INDEX_BACKLOG_MAX = 2000;
+const indexRecordsWaiting = new Map<string, number>();
 
 /** Connections with a words catch-up under way; `true` when more was saved over the limit since its last round began. */
 const wordsOwed = new Map<string, boolean>();
@@ -1915,13 +1926,14 @@ export async function ingestRecord(
 /**
  * Save the next records of a device batch and return one outcome for each saved record, at least one.
  *
- * On PostgreSQL a run of plain upserts is saved in one transaction (`postgresIngestDeviceRecordGroup`): a commit
+ * On PostgreSQL a run of plain upserts is saved in one transaction (`postgresIngestRecordGroup`): a commit
  * waits for the disk and a round trip takes longer than the write, so one transaction for each record made a first
  * sync take days. The fence is held for one group, never for the batch, so other writers of this connection still
  * get in between groups.
  *
- * If the group fails for any reason, nothing of it is saved and its records go one by one through `ingestRecord`. The
- * records before a bad one are then saved and the bad one gives its own error, as without groups.
+ * If the group fails because of a record's own content, nothing of it is saved and its records go one by one through
+ * `ingestRecord`. The records before a bad one are then saved and the bad one gives its own error, as without groups.
+ * Any other failure ends the attempt: the device sends the batch again, and its saved prefix says where to go on.
  */
 export async function ingestDeviceRecords(
   storageTarget: RecordStorageTarget,
@@ -1933,7 +1945,10 @@ export async function ingestDeviceRecords(
     return [];
   }
   if (isPostgresStorageBackend()) {
-    const outcomes = await ingestPostgresDeviceRecordGroup(storageTarget, records, options).catch((err) => {
+    const outcomes = await ingestPostgresRecordGroup(storageTarget, records, options).catch((err) => {
+      if (!isOneRecordsFailure(err)) {
+        throw err;
+      }
       const code = (err as { code?: unknown } | null)?.code;
       console.warn(
         `[records] a group of device records was not saved together; saving them one by one (code=${String(code ?? "unknown")})`
@@ -1957,35 +1972,52 @@ export async function ingestDeviceRecords(
   return [await ingestRecord(storageTarget, first, options)];
 }
 
-/** Empty when `records` does not start with records that can be grouped. */
-async function ingestPostgresDeviceRecordGroup(
+/**
+ * Whether a save failed because of one record's own content, so that the others can be saved without it. PostgreSQL's
+ * classes 22 (data), 23 (constraint), 54 (size limit) and P0001 (refused by a trigger) say so, and a record of the
+ * wrong shape is a `TypeError`. A commit with an unknown outcome never gives one of these (`runPostgresTransaction`),
+ * so nothing was saved.
+ */
+function isOneRecordsFailure(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string"
+    ? code === "invalid_record_identity" || /^(?:22|23|54)[0-9A-Z]{3}$|^P0001$/.test(code)
+    : err instanceof TypeError;
+}
+
+/**
+ * Save the records at the start of `records` that one transaction can save together, and give their outcomes. Empty
+ * when they do not start with such records. When it throws, nothing was saved or the outcome of the commit is unknown.
+ */
+async function ingestPostgresRecordGroup(
   storageTarget: RecordStorageTarget,
   records: readonly RecordEnvelope[],
-  options: RecordIngestOptions & { deviceReservation: DeviceReservation }
+  options: RecordIngestOptions
 ): Promise<RecordIngestOutcome[]> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const ingestOptions = { ...toPostgresIngestOptions(options), deviceReservation: options.deviceReservation };
-  const group = await postgresPrepareDeviceRecordGroup(
-    storageTarget,
-    records.slice(0, POSTGRES_INGEST_GROUP_MAX).map(toPostgresRecordInput),
-    ingestOptions
-  );
-  if (group.length === 0) {
+  const ingestOptions = toPostgresIngestOptions(options);
+  const stored = await withOneMoreAttempt(async () => {
+    const group = await postgresPrepareRecordGroup(storageTarget, records, toPostgresRecordInput, ingestOptions);
+    if (group.length === 0) {
+      return [];
+    }
+    return withConnectorInstanceWrite(
+      connectorInstanceId,
+      async () => {
+        if (options.requireConnectionAdmission) {
+          await assertConnectorInstanceWritable(connectorInstanceId);
+          await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
+        }
+        return postgresIngestRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
+      },
+      undefined,
+      { phase: "ingest-record-group", purpose: "record_save" }
+    );
+  }, true);
+  if (stored.length === 0) {
     return [];
   }
-  const stored = await withConnectorInstanceWrite(
-    connectorInstanceId,
-    async () => {
-      if (options.requireConnectionAdmission) {
-        await assertConnectorInstanceWritable(connectorInstanceId);
-        await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
-      }
-      return postgresIngestDeviceRecordGroup(DERIVED_DELETE_SCOPE, storageTarget, group, ingestOptions);
-    },
-    undefined,
-    { phase: "ingest-record-group", purpose: "record_save" }
-  );
   if (stored.some((outcome) => outcome.changed)) {
     // The same marks as after one record, once for the group.
     await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
@@ -2024,8 +2056,10 @@ function postgresRecordChange(
 }
 
 /**
- * Ingest one HTTP batch, EACH RECORD under its own short-lived
- * connector-instance fence — never one fence held for the whole batch.
+ * Ingest one HTTP batch, each group of records under its own short-lived
+ * connector-instance fence — never one fence held for the whole batch. On
+ * PostgreSQL a group is up to `POSTGRES_INGEST_GROUP_MAX` plain upserts that one
+ * transaction saves; on SQLite, and when `afterRecord` is given, it is one record.
  *
  * Ordering (record N+1 never starts before record N, and its `afterRecord`,
  * finish) comes from this function's own sequential `for` loop, not from
@@ -2043,14 +2077,14 @@ function postgresRecordChange(
  * This closes the exact live-incident shape (GroupMe run_1786382625843_1,
  * GitHub run_1786382759095): a batch/afterRecord no longer holds ANY
  * exclusion mechanism — Postgres advisory lock, in-process key gate, or
- * admission slot — for longer than one record's own durable unit of work.
+ * admission slot — for longer than one group's own durable unit of work.
  * See harden-connector-instance-write-fence-transaction-native.
  */
 export async function ingestRecords(
   storageTarget: RecordStorageTarget,
   records: readonly RecordEnvelope[],
   afterRecord?: RecordIngestAfterRecord,
-  options: Pick<RecordIngestOptions, "requireConnectionAdmission" | "runId"> = {}
+  options: Pick<RecordIngestOptions, "provenance" | "requireConnectionAdmission" | "requireDeclaredStream" | "runId"> = {}
 ): Promise<RecordIngestBatchOutcome[]> {
   const coordinationConnectorId = connectorIdForStorageTarget(storageTarget);
   const coordinationInstanceId = resolveStorageConnectorInstanceId(storageTarget, coordinationConnectorId);
@@ -2059,13 +2093,7 @@ export async function ingestRecords(
     releaseFence = resolve;
   });
   try {
-    const batch = await ingestRecordsWithinCoordinator(
-      storageTarget,
-      records,
-      afterRecord,
-      options.runId,
-      options.requireConnectionAdmission
-    );
+    const batch = await ingestRecordsWithinCoordinator(storageTarget, records, afterRecord, options);
     if (batch.changedRecords.length > 0) {
       // Fire-and-forget: the HTTP batch ack must not await derived index
       // work (see the single-record path's identical reasoning at
@@ -2081,14 +2109,15 @@ export async function ingestRecords(
       // Storage-lifecycle fence: captured NOW, at schedule time -- see
       // scheduleRecordIndexMaintenance's identical reasoning.
       const scheduledGeneration = currentStorageGeneration();
-      enqueueConnectorInstanceIndexWork(
+      enqueueBatchIndexMaintenance(
         coordinationInstanceId,
+        batch.changedRecords.length,
         () => runDeferredRecordIndexes(storageTarget, batch, scheduledGeneration),
         fenceReleasedPromise
       ).catch(() => {
         // runDeferredRecordIndexes already catches every per-record
         // failure internally; this only guards against the enclosing
-        // promise chain itself (e.g. enqueueConnectorInstanceIndexWork's
+        // promise chain itself (e.g. enqueueBatchIndexMaintenance's
         // own bookkeeping) ever rejecting unobserved.
       });
     }
@@ -2120,8 +2149,9 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  // Group neighboring delete work before each upsert. Do not reorder upserts
-  // or move them past deletes: the ordered lane can also carry a startup proof.
+  // Group neighboring delete work before each upsert, and neighboring upserts of
+  // different records of one stream. Do not reorder upserts or move them past
+  // deletes: the ordered lane can also carry a startup proof.
   type Work = Array<(typeof batch.changedRecords)[number]>;
   const units: Work[] = [];
   const pendingDeletes = new Map<string, Work>();
@@ -2129,8 +2159,28 @@ async function runDeferredRecordIndexes(
     for (const chunk of pendingDeletes.values()) units.push(chunk);
     pendingDeletes.clear();
   };
+  let upserts: Work | null = null;
+  const upsertKeys = new Set<string>();
   for (const entry of batch.changedRecords) {
-    if (!isPostgresStorageBackend() || entry.record.op !== "delete" || !Number.isSafeInteger(entry.version)) {
+    if (isPostgresStorageBackend() && entry.record.op !== "delete") {
+      flushDeletes();
+      const key = encodeKey(entry.record.key);
+      if (
+        !upserts ||
+        upserts.length >= INDEX_GROUP_MAX ||
+        upserts[0]?.record.stream !== entry.record.stream ||
+        upsertKeys.has(key)
+      ) {
+        upserts = [];
+        upsertKeys.clear();
+        units.push(upserts);
+      }
+      upserts.push(entry);
+      upsertKeys.add(key);
+      continue;
+    }
+    upserts = null;
+    if (!isPostgresStorageBackend() || !Number.isSafeInteger(entry.version)) {
       flushDeletes();
       units.push([entry]);
       continue;
@@ -2163,10 +2213,24 @@ async function runDeferredRecordIndexes(
       return;
     }
     try {
-      // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
+      if (unit.length > 1 && record.op !== "delete") {
+        // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
+        await maintainBatchRecordIndexes(
+          storageTarget,
+          unit.map(({ index: inputIndex, ...entry }) => ({ inputIndex, ...entry })),
+          { concurrency: configuredIndexWorkLimit(), generation: scheduledGeneration }
+        );
+        continue;
+      }
       await withIndexWork(async () => {
         if (unit.length === 1) {
-          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+          return maintainRecordIndexesWithinPermit(
+            storageTarget,
+            record,
+            version,
+            { resetGeneration: unit[0]?.resetGeneration },
+            scheduledGeneration
+          );
         }
         const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
         const candidates = unit.map(({ record: item, version: plannedVersion }) => {
@@ -2183,7 +2247,14 @@ async function runDeferredRecordIndexes(
         return withPostgresTransaction(async (client) => {
           assertCurrentStorageGeneration(scheduledGeneration);
           await lockConnectorManifestPublication(client, connectorId);
-          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+          const current = await readPostgresRecordResetGeneration(client, connectorInstanceId);
+          await postgresDeleteCurrentDerivedRows(
+            DERIVED_DELETE_SCOPE,
+            client,
+            connectorInstanceId,
+            stream,
+            candidates.filter((_, index) => unit[index]?.resetGeneration === current)
+          );
         }, { lockConnectorInstanceId: connectorInstanceId });
       }, scheduledGeneration);
     } catch (err) {
@@ -2249,9 +2320,11 @@ async function yieldIfIngestBatchRecordDecidesTo(args: {
 async function ingestRecordsWithinCoordinator(
   storageTarget: RecordStorageTarget,
   records: readonly RecordEnvelope[],
-  afterRecord?: RecordIngestAfterRecord,
-  runId?: string | null,
-  requireConnectionAdmission?: boolean
+  afterRecord: RecordIngestAfterRecord | undefined,
+  { provenance, requireConnectionAdmission, requireDeclaredStream, runId }: Pick<
+    RecordIngestOptions,
+    "provenance" | "requireConnectionAdmission" | "requireDeclaredStream" | "runId"
+  >
 ): Promise<IngestRecordsWithinCoordinatorResult> {
   const outcomes: Array<RecordIngestBatchOutcome | undefined> = new Array(records.length);
   const changedRecords: DeferredRecordIndex[] = [];
@@ -2264,10 +2337,12 @@ async function ingestRecordsWithinCoordinator(
     // handling, inside the transaction-scoped advisory lock; SQLite:
     // assertSqliteConnectorInstanceWritableWithinTransaction, inside
     // writeTransaction), not once before the loop: neither backend holds
-    // any lock across the whole batch, so only a per-record, in-transaction
-    // check closes the delete-or-revoke/write TOCTOU for every record, not
+    // any lock across the whole batch, so only a check in each transaction
+    // closes the delete-or-revoke/write TOCTOU for every record, not
     // just the first.
     ...(requireConnectionAdmission ? { requireConnectionAdmission } : {}),
+    ...(requireDeclaredStream ? { requireDeclaredStream } : {}),
+    ...(provenance ? { provenance } : {}),
     ...(runId ? { runId } : {}),
   };
   // Computed once per batch, not per record: the storage backend cannot
@@ -2277,7 +2352,88 @@ async function ingestRecordsWithinCoordinator(
   let lastYieldAt = performance.now();
   const lastIndex = records.length - 1;
 
-  for (const [index, record] of records.entries()) {
+  const noteChanged = (index: number, outcome: RecordIngestOutcome) => {
+    if (outcome.accepted && outcome.changed && typeof outcome.version === "number") {
+      changedRecords.push({
+        index,
+        record: records[index] as RecordEnvelope,
+        resetGeneration: outcome.resetGeneration,
+        version: outcome.version,
+      });
+    }
+  };
+  // What `afterRecord` does is not known, and it must finish before the next record is saved: no groups then.
+  const savesGroups = !(backendIsSqlite || afterRecord);
+  // Records before this position were refused as a group for the content of one of them, and go one by one.
+  let singleUntil = 0;
+  let index = 0;
+  /**
+   * A failure that is not about one record (a commit with an unknown outcome, a busy or ended connection, a stopped
+   * run) is the answer for this record and all after it. Nothing more is saved: what was saved stays reported, and the
+   * caller sends the batch again when the failure is retryable.
+   */
+  const endBatch = (error: ClassifiedIngestFailure) => {
+    outcomes.fill({ accepted: false, changed: false, error }, index);
+  };
+  const noteFailure = (err: unknown, record: RecordEnvelope): ClassifiedIngestFailure => {
+    const classified = classifyIngestFailure(err);
+    // Server-log-only: classified.message can carry raw driver detail (SQL
+    // fragments, bound parameters — see classifyIngestFailure's header),
+    // which is why RecordsIngestSystemicFailureError deliberately drops it
+    // from the HTTP response and the persisted mutation.rejected event (see
+    // rs-ingest-systemic-failure-redaction.test.ts). Without this line the
+    // real cause of a systemic/retryable ingest failure was previously
+    // visible NOWHERE — not the client response (redacted by design), not
+    // the server log (no statement existed here at all) — leaving every
+    // 503 ingest_batch_storage_error undiagnosable from stored evidence.
+    //
+    // LEVEL follows retryability, because the two say different things to
+    // whoever is reading. A retryable write (`connector_instance_busy` —
+    // writer admission saturated) is BACKPRESSURE the runtime handles by
+    // itself: bounded retry, then success. Logging that at `error` produced
+    // 59 of 82 error lines in a two-hour production window, all from one
+    // connection, none of them an outcome anyone needed to act on. Ordinary
+    // operation printed as failure is the same defect class as a source row
+    // naming a remedy the system will not perform — it teaches the reader to
+    // discount the channel, so the one line that IS a real failure gets
+    // skimmed past with the other fifty-eight.
+    //
+    // Non-retryable keeps `error`: nothing else will fix it, and the comment
+    // above explains why the detail must appear here at all.
+    const logIngestFailure = ingestFailureLogLevel(classified) === "warn" ? console.warn : console.error;
+    logIngestFailure(
+      `[records] ingest write failed connector_instance_id=${loggingConnectorInstanceId} run_id=${runId ?? "unknown"} ` +
+        `stream=${record.stream} code=${classified.code} retryable=${classified.retryable}: ${classified.message}`
+    );
+    return classified;
+  };
+
+  for (; index < records.length; index += 1) {
+    const record = records[index] as RecordEnvelope;
+    if (savesGroups && index >= singleUntil) {
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: versions follow the order of the batch.
+        const saved = await ingestPostgresRecordGroup(
+          storageTarget,
+          records.slice(index, index + POSTGRES_INGEST_GROUP_MAX),
+          perRecordOptions
+        );
+        if (saved.length > 0) {
+          for (const [offset, outcome] of saved.entries()) {
+            outcomes[index + offset] = outcome;
+            noteChanged(index + offset, outcome);
+          }
+          index += saved.length - 1;
+          continue;
+        }
+      } catch (err) {
+        if (!isOneRecordsFailure(err)) {
+          endBatch(noteFailure(err, record));
+          break;
+        }
+        singleUntil = index + POSTGRES_INGEST_GROUP_MAX;
+      }
+    }
     let outcome: RecordIngestBatchOutcome;
     try {
       // `ingestRecord`, NOT a shared batch-held `coordinatorOwnership`: each
@@ -2291,44 +2447,14 @@ async function ingestRecordsWithinCoordinator(
       // harden-connector-instance-write-fence-transaction-native.
       // biome-ignore lint/performance/noAwaitInLoops: Durable version allocation and same-instance state transitions are intentionally ordered.
       outcome = await ingestRecord(storageTarget, record, perRecordOptions);
-      if (outcome.accepted && outcome.changed && typeof outcome.version === "number") {
-        changedRecords.push({ index, record, version: outcome.version });
-      }
+      noteChanged(index, outcome);
     } catch (err) {
-      const classified = classifyIngestFailure(err);
-      outcome = {
-        accepted: false,
-        changed: false,
-        error: classified,
-      };
-      // Server-log-only: classified.message can carry raw driver detail (SQL
-      // fragments, bound parameters — see classifyIngestFailure's header),
-      // which is why RecordsIngestSystemicFailureError deliberately drops it
-      // from the HTTP response and the persisted mutation.rejected event (see
-      // rs-ingest-systemic-failure-redaction.test.ts). Without this line the
-      // real cause of a systemic/retryable ingest failure was previously
-      // visible NOWHERE — not the client response (redacted by design), not
-      // the server log (no statement existed here at all) — leaving every
-      // 503 ingest_batch_storage_error undiagnosable from stored evidence.
-      //
-      // LEVEL follows retryability, because the two say different things to
-      // whoever is reading. A retryable write (`connector_instance_busy` —
-      // writer admission saturated) is BACKPRESSURE the runtime handles by
-      // itself: bounded retry, then success. Logging that at `error` produced
-      // 59 of 82 error lines in a two-hour production window, all from one
-      // connection, none of them an outcome anyone needed to act on. Ordinary
-      // operation printed as failure is the same defect class as a source row
-      // naming a remedy the system will not perform — it teaches the reader to
-      // discount the channel, so the one line that IS a real failure gets
-      // skimmed past with the other fifty-eight.
-      //
-      // Non-retryable keeps `error`: nothing else will fix it, and the comment
-      // above explains why the detail must appear here at all.
-      const logIngestFailure = ingestFailureLogLevel(classified) === "warn" ? console.warn : console.error;
-      logIngestFailure(
-        `[records] ingest write failed connector_instance_id=${loggingConnectorInstanceId} run_id=${runId ?? "unknown"} ` +
-          `stream=${record.stream} code=${classified.code} retryable=${classified.retryable}: ${classified.message}`
-      );
+      const error = noteFailure(err, record);
+      if (!(backendIsSqlite || isOneRecordsFailure(err))) {
+        endBatch(error);
+        break;
+      }
+      outcome = { accepted: false, changed: false, error };
     }
     if (afterRecord && outcome.accepted) {
       try {
@@ -2380,7 +2506,7 @@ function ingestRecordWithinCoordinator(
     return ingestPostgresRecord(storageTarget, record, options);
   }
 
-  return ingestSqliteRecord(storageTarget, record, options);
+  return withOneMoreAttempt(() => ingestSqliteRecord(storageTarget, record, options));
 }
 
 function toPostgresRecordInput(record: RecordEnvelope): {
@@ -2434,7 +2560,10 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
       ...(facts.primaryKey === undefined ? {} : { primaryKey: facts.primaryKey }),
     };
   }
-  return { streams };
+  return {
+    ...(context.declarationRevision === undefined ? {} : { declarationRevision: context.declarationRevision }),
+    streams,
+  };
 }
 
 function toPostgresIngestOptions(options: RecordIngestOptions) {
@@ -2443,7 +2572,9 @@ function toPostgresIngestOptions(options: RecordIngestOptions) {
     ...(options.approvedDeletion ? { approvedDeletion: true } : {}),
     ...(attemptContext ? { attemptContext } : {}),
     ...(options.deviceReservation ? { deviceReservation: options.deviceReservation } : {}),
+    ...(options.provenance ? { provenance: options.provenance } : {}),
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
+    ...(options.requireDeclaredStream ? { requireDeclaredStream: true } : {}),
     ...(options.runId ? { runId: options.runId } : {}),
   };
 }
@@ -2470,6 +2601,7 @@ function toRecordIngestOutcome(outcome: {
   retainedSizeDelta?: RecordData;
   retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
+  resetGeneration?: string;
   version?: number;
 }): RecordIngestOutcome {
   return {
@@ -2480,6 +2612,7 @@ function toRecordIngestOutcome(outcome: {
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(typeof outcome.self_healed === "boolean" ? { self_healed: outcome.self_healed } : {}),
     ...(typeof outcome.version === "number" ? { version: outcome.version } : {}),
+    ...(outcome.resetGeneration === undefined ? {} : { resetGeneration: outcome.resetGeneration }),
   };
 }
 
@@ -2514,7 +2647,10 @@ async function ingestPostgresRecord(
     // dirty flag (written inside postgresIngestRecord's own transaction) is
     // what makes it safe not to await this before returning the ack.
     if (!options.deferIndexes && typeof outcome.version === "number") {
-      scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, options);
+      scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, {
+        ...options,
+        resetGeneration: outcome.resetGeneration,
+      });
     }
     __invokeClientEventEnqueueHook([postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version)]);
   }
@@ -2673,12 +2809,18 @@ async function ingestSqliteRecord(
   let appendOnly: boolean;
   let consentTimeField: string | null | undefined;
   let primaryKey: unknown;
+  let streamIsMissing = false;
+  // Another process can change the declaration until the write transaction has the lock, so it is compared in there.
+  let declarationRevision: string | null | undefined;
   if (options.attemptContext) {
+    ({ declarationRevision } = options.attemptContext);
     primaryKey = attemptStreamFacts?.primaryKey ?? [];
     appendOnly = attemptStreamFacts?.appendOnly === true;
     consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
-    const declared = getDeclaredStream(connectorId, stream);
+    declarationRevision = storedSqliteDeclaration(connectorId);
+    const declared = declaredStreamIn(declarationRevision, stream);
+    streamIsMissing = Boolean(options.requireDeclaredStream && !declared);
     primaryKey = normalizePrimaryKey(declared?.primary_key);
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;
@@ -2709,9 +2851,18 @@ async function ingestSqliteRecord(
     if (options.requireConnectionAdmission) {
       assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
     }
+    if (
+      streamIsMissing ||
+      (declarationRevision !== undefined && declarationRevision !== storedSqliteDeclaration(connectorId))
+    ) {
+      throw new DeclarationChangedError();
+    }
     const finishDurableOutcome = (value: DurableIngestOutcome): DurableIngestOutcome => {
       if (options.deviceReservation) {
         advanceSqliteDeviceIngestPrefix(options.deviceReservation, options.deviceReservation.inputIndex);
+      }
+      if (options.provenance) {
+        recordProvenanceSqlite(DERIVED_DELETE_SCOPE, connectorInstanceId, options.provenance, record);
       }
       return value;
     };
@@ -2901,6 +3052,7 @@ async function ingestSqliteRecord(
     return finishDurableOutcome({
       kind: "changed",
       op,
+      resetGeneration: readSqliteRecordResetGeneration(connectorInstanceId),
       selfHeal,
       version: nextVersion,
     });
@@ -2922,7 +3074,10 @@ async function ingestSqliteRecord(
   // and read-time self-heal both check it. See scheduleRecordIndexMaintenance
   // and server/stores/search-index-dirty-store.ts.
   if (!options.deferIndexes) {
-    scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, options);
+    scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, {
+        ...options,
+        resetGeneration: outcome.resetGeneration,
+      });
   }
 
   // Colocated with the retained-size delta applied in the committed
@@ -2958,6 +3113,7 @@ async function ingestSqliteRecord(
   const result: RecordIngestOutcome = {
     accepted: true,
     changed: true,
+    resetGeneration: outcome.resetGeneration,
     version: outcome.version,
   };
   if (outcome.selfHeal) {
@@ -3036,7 +3192,10 @@ function scheduleRecordIndexMaintenance(
           storageTarget,
           record,
           version,
-          options.attemptContext ? { attemptContext: options.attemptContext } : {},
+          {
+            ...(options.attemptContext ? { attemptContext: options.attemptContext } : {}),
+            resetGeneration: options.resetGeneration,
+          },
           scheduledGeneration
         );
       } catch (err) {
@@ -3179,6 +3338,7 @@ async function prepareDeviceFinalRecordsWithinCoordinator(
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   return writeTransaction(() => {
     const repairedByIndex = new Map<number, DeviceRecordPlanEntry>();
+    const resetGeneration = readSqliteRecordResetGeneration(connectorInstanceId);
     for (const entry of skipped) {
       const input = entry.record;
       const recordKey = encodeKey(input.key);
@@ -3187,7 +3347,7 @@ async function prepareDeviceFinalRecordsWithinCoordinator(
         input.stream,
         recordKey,
       ]);
-      const resolved = authoritativeFinalRecord(entry, current);
+      const resolved = { ...authoritativeFinalRecord(entry, current), resetGeneration };
       if (current && !current.deleted) {
         const facts = attemptContext?.streams?.[input.stream] ?? null;
         const semanticTime = computeIngestSemanticTime(connectorId, input.stream, resolved.record.data, facts);
@@ -3274,7 +3434,15 @@ async function maintainRecordIndexesWithinPermit(
   generation: number
 ): Promise<void> {
   const computed = await computeRecordIndexes(storageTarget, record, options, generation);
-  await publishRecordIndexes(storageTarget, record, expectedVersion, computed, generation);
+  await publishRecordIndexes(storageTarget, record, expectedVersion, computed, generation, options.resetGeneration);
+}
+
+/** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
+function readSqliteRecordResetGeneration(connectorInstanceId: string): string {
+  const row = getOne<{ reset_generation: string }>(referenceQueries.recordsDeleteGetRecordResetGeneration, [
+    connectorInstanceId,
+  ]);
+  return String(row?.reset_generation ?? "0");
 }
 
 interface ComputedRecordIndexes {
@@ -3363,7 +3531,8 @@ async function publishRecordIndexes(
   record: RecordEnvelope,
   expectedVersion: number,
   { lexical: computedLexical, semantic: computedSemantic }: ComputedRecordIndexes,
-  generation: number
+  generation: number,
+  resetGeneration?: string
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
@@ -3385,11 +3554,21 @@ async function publishRecordIndexes(
   // below cannot tell the new database from the old one: the same key can sit at
   // the same version there with different content.
   if (isPostgresStorageBackend()) {
+    if (op !== "delete" && !computedLexical && !computedSemantic) {
+      return; // The declaration names no search field for this stream.
+    }
     return withPostgresTransaction(
       async (client) => {
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
+        // Clearing a stream takes the same connection lock, so this holds to the end.
+        if (
+          resetGeneration !== undefined &&
+          (await readPostgresRecordResetGeneration(client, connectorInstanceId)) !== resetGeneration
+        ) {
+          return;
+        }
         const current = await client.query<{ version: string; deleted: boolean }>(
           `SELECT version::text AS version, deleted FROM records
             WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
@@ -3430,6 +3609,9 @@ async function publishRecordIndexes(
 
   assertCurrentStorageGeneration(generation);
   return writeTransaction(() => {
+    if (resetGeneration !== undefined && readSqliteRecordResetGeneration(connectorInstanceId) !== resetGeneration) {
+      return;
+    }
     const current = getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
       connectorInstanceId,
       stream,
@@ -3465,9 +3647,10 @@ async function publishRecordIndexes(
 }
 
 interface RecordIndexGroupEntry {
-  /** Position in the device batch, for the fault points. */
+  /** Position in the batch, for the fault points. */
   inputIndex: number;
   record: RecordEnvelope;
+  resetGeneration?: string | undefined;
   version: number;
 }
 
@@ -3475,19 +3658,18 @@ interface RecordIndexGroupEntry {
 const INDEX_GROUP_MAX = 50;
 
 /**
- * `maintainRecordIndexes` for the records of one device batch. On PostgreSQL the entries of up to `INDEX_GROUP_MAX`
+ * `maintainRecordIndexes` for the records of one batch. On PostgreSQL the entries of up to `INDEX_GROUP_MAX`
  * records go into one transaction, because a save of the same connection waits for each of these transactions. The
  * version check stays per record. A record whose entries cannot be computed does not hold back the others, and a
  * group that cannot be published is published one record at a time. The first error is thrown at the end; the dirty
  * mark of the stream stays, so the sweep repairs what is missing.
  */
-export async function maintainDeviceRecordIndexes(
+export async function maintainBatchRecordIndexes(
   storageTarget: RecordStorageTarget,
   entries: readonly RecordIndexGroupEntry[],
-  options: RecordIngestOptions & { concurrency: number }
+  options: RecordIngestOptions & { concurrency: number; generation?: number }
 ): Promise<void> {
-  const generation = currentStorageGeneration();
-  const { concurrency, ...ingestOptions } = options;
+  const { concurrency, generation = currentStorageGeneration(), ...ingestOptions } = options;
   const grouped = isPostgresStorageBackend() ? entries.filter((entry) => entry.record.op !== "delete") : [];
   const failures: unknown[] = [];
   const noteFailure = (err: unknown) => {
@@ -3520,11 +3702,22 @@ export async function maintainDeviceRecordIndexes(
     }
     for (const [stream, streamEntries] of byStream) {
       try {
-        await withIndexWork(() => publishRecordIndexGroup(storageTarget, stream, streamEntries, generation), generation);
+        await withIndexWork(
+          () => publishRecordIndexGroup(storageTarget, stream, streamEntries, generation),
+          generation
+        );
       } catch {
         await mapWithConcurrency(streamEntries, concurrency, (entry) =>
           withIndexWork(
-            () => publishRecordIndexes(storageTarget, entry.record, entry.version, entry.indexes, generation),
+            () =>
+              publishRecordIndexes(
+                storageTarget,
+                entry.record,
+                entry.version,
+                entry.indexes,
+                generation,
+                entry.resetGeneration
+              ),
             generation
           ).catch(noteFailure)
         );
@@ -3537,7 +3730,7 @@ export async function maintainDeviceRecordIndexes(
       storageTarget,
       entry.record,
       entry.version,
-      { ...ingestOptions, deviceFinalInputIndex: entry.inputIndex },
+      { ...ingestOptions, deviceFinalInputIndex: entry.inputIndex, resetGeneration: entry.resetGeneration },
       generation
     ).catch(noteFailure)
   );
@@ -3568,6 +3761,9 @@ async function publishRecordIndexGroup(
       stream,
     });
   }
+  if (planned.every(({ indexes }) => !(indexes.lexical || indexes.semantic))) {
+    return; // The declaration names no search field for this stream.
+  }
   // The words of each text take time to find, so this is done before the transaction.
   const lexical = await lexicalGroupEntries(
     planned.flatMap(({ indexes, recordKey, version }) =>
@@ -3579,6 +3775,8 @@ async function publishRecordIndexGroup(
       assertCurrentStorageGeneration(generation);
       // The same order as for one record: instance, publication, derived rows.
       await lockConnectorManifestPublication(client, connectorId);
+      // Clearing a stream takes the same connection lock, so this holds to the end.
+      const clears = await readPostgresRecordResetGeneration(client, connectorInstanceId);
       const { rows } = await client.query<{ deleted: boolean; record_key: string; version: string }>(
         `SELECT record_key, version::text AS version, deleted FROM records
           WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])
@@ -3586,8 +3784,10 @@ async function publishRecordIndexGroup(
         [connectorInstanceId, stream, planned.map((entry) => entry.recordKey)]
       );
       const stored = new Map(rows.map((row) => [row.record_key, row]));
-      const current = planned.filter((entry) =>
-        isRecordStillCurrent(stored.get(entry.recordKey), entry.version, "upsert")
+      const current = planned.filter(
+        (entry) =>
+          (entry.resetGeneration ?? clears) === clears &&
+          isRecordStillCurrent(stored.get(entry.recordKey), entry.version, "upsert")
       );
       const currentKeys = new Set(current.map((entry) => entry.recordKey));
       await applyLexicalFieldsGroupWithClient(client, {
@@ -5623,14 +5823,6 @@ export async function recordCurrentGenerationUndeclaredWrite(
   }, undefined, { purpose: "other" });
 }
 
-/** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
-function readRecordResetGeneration(connectorInstanceId: string): string {
-  const row = getOne<{ reset_generation: string }>(referenceQueries.recordsDeleteGetRecordResetGeneration, [
-    connectorInstanceId,
-  ]);
-  return String(row?.reset_generation ?? "0");
-}
-
 /**
  * Check one connection's change window against its stream's history inside the caller's transaction. `sessionMax` is
  * null when a session starts, whose horizon is the returned head, and the frozen horizon on a continued page.
@@ -5647,7 +5839,7 @@ function validateSqliteChangesWindow(
   // cursor) minted under an earlier generation names versions from a space
   // that no longer exists and must not be replayed against the new one.
   // `beginning` and version-0 tokens hold no consumer state and stay valid.
-  const epoch = readRecordResetGeneration(connectorInstanceId);
+  const epoch = readSqliteRecordResetGeneration(connectorInstanceId);
   const holdsNoState = sessionMax === null && since === 0;
   if (!holdsNoState && (window.epoch ?? "0") !== epoch) {
     throw codedError("changes_since cursor predates a stream reset; full re-sync required", "cursor_expired");
@@ -10360,19 +10552,30 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
   return { streams: streamOutcomes, updated };
 }
 
+function storedSqliteDeclaration(connectorId: string): string | null {
+  return getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId])?.manifest ?? null;
+}
+
 // The stream as the connector's manifest declares it, or null when the manifest or the stream is unavailable. One read
 // gives a write its identity rule and its append-only rule. Without a declared primary key, assertRecordIdentity falls
 // back to `data.id`; both stores share that guard.
-function getDeclaredStream(
-  connectorId: string,
-  streamName: string
-): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
-  const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
-  if (!row?.manifest) {
+function getDeclaredStream(connectorId: string, streamName: string): DeclaredStream | null {
+  return declaredStreamIn(storedSqliteDeclaration(connectorId), streamName);
+}
+
+interface DeclaredStream {
+  consent_time_field?: string;
+  primary_key?: unknown;
+  schema?: { properties?: object };
+  semantics?: unknown;
+}
+
+function declaredStreamIn(stored: string | null, streamName: string): DeclaredStream | null {
+  if (!stored) {
     return null;
   }
   try {
-    const manifest: StoredManifest = JSON.parse(row.manifest);
+    const manifest: StoredManifest = JSON.parse(stored);
     return manifest.streams?.find((candidate) => candidate?.name === streamName) ?? null;
   } catch {
     return null;
