@@ -58,7 +58,7 @@ export async function loadOptionalExtra(
   return {
     label: capture.label,
     ...(reason && { reason }),
-    saved: uploaded?.saved === true || status?.credential.present === true,
+    saved: uploaded?.saved === true || status?.credential.present === true ? true : status?.credential.present === false && (!upload || uploaded?.saved === false) ? false : null,
     ...(folder && { folder }),
     ...(uploaded?.currentFile && { currentFile: uploaded.currentFile }),
     ...(uploaded?.unfinishedFile && { unfinishedFile: uploaded.unfinishedFile }),

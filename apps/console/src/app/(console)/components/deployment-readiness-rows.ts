@@ -42,8 +42,8 @@ export interface DiskHeadroomInputs {
 
 export interface ServerInputs {
   databasePath: string;
-  // One entry per distinct probed filesystem. Empty array when no probe ran
-  // or all probes failed. Replaces the previous singular `DiskHeadroomInputs|null`.
+  databaseBackend?: DeploymentDiagnostics["database"]["backend"];
+  // One entry per named probe. Empty array when no probe ran.
   diskHeadroom: DiskHeadroomInputs[];
   embeddingBackendAvailable: boolean;
   embeddingBackendConfigured: boolean;
@@ -78,6 +78,7 @@ export function extractReadinessInputs(report: DeploymentDiagnostics): ServerInp
   const dhEntries = report.disk_headroom ?? [];
   return {
     databasePath: report.database.path,
+    databaseBackend: report.database.backend,
     diskHeadroom: dhEntries.map((dh) => ({
       freeBytesOnDataFs: dh.free_bytes,
       largestRelationBytes: largestRelation?.bytes ?? null,
@@ -297,9 +298,9 @@ export function refreshTokenRow(probe: RefreshTokenProbe): ReadinessRow {
 // 2 GiB — below this a Docker build or reference restart is very likely to OOD.
 const DISK_ERROR_BYTES = 2 * 1024 * 1024 * 1024;
 // 5 GiB — warn so the operator can act before the error threshold.
-const DISK_WARN_BYTES = 5 * 1024 * 1024 * 1024;
+export const DISK_WARN_BYTES = 5 * 1024 * 1024 * 1024;
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) {
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
   }
@@ -359,9 +360,7 @@ function diskHeadroomEntryRow(dh: DiskHeadroomInputs): ReadinessRow {
   };
 }
 
-// Returns one ReadinessRow per distinct probed filesystem. Empty array when
-// no probes ran (caller decides whether to show a fallback). Use this in the
-// deployment readiness panel to support multi-mount deployments.
+// Returns one readiness row per named probe, or an unmeasured row.
 export function diskHeadroomRows(inputs: ServerInputs): ReadinessRow[] {
   if (inputs.diskHeadroom.length === 0) {
     return [

@@ -503,6 +503,12 @@ function lifecycleRow(
         : action("resume", "Resume", false);
     return { row: 10, words: when ? `Paused · last synced ${when}` : "Paused", tone: "faint", action: pausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
   }
+  const setupStop = lastRun?.failure_reason ?? lastRun?.terminal_reason ?? "";
+  if (!activeRun && (resolver === "setup_in_progress" || resolver === "needs_owner" && !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0) && STOPPED_REASONS.includes(setupStop) && setupStop !== "system_cancelled") {
+    const own = options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false;
+    const text = own ? firstSyncWords.stoppedSetup : "Setup was stopped.";
+    return { row: 9, needsOwner: false, words: text.replace(FINAL_STOP, ""), tone: "faint", action: action("continue_setup", firstSyncWords.startAgain, false), sentence: { text, slot: null }, problem: false };
+  }
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);
     if (olderItems && (olderItems.problem || automaticRetry(source, options.now))) {
@@ -573,13 +579,6 @@ function lifecycleRow(
     return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", Boolean(requiredAction)) : row;
   }
   if (resolver === "setup_in_progress") {
-    // A setup the person stopped waits for nothing: it is not theirs to finish, only theirs to start again.
-    const reason = source.last_run?.failure_reason ?? source.last_run?.terminal_reason ?? "";
-    if (STOPPED_REASONS.includes(reason) && reason !== "system_cancelled") {
-      const own = options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false;
-      const text = own ? firstSyncWords.stoppedSetup : "Setup was stopped.";
-      return { row: 9, needsOwner: false, words: text.replace(FINAL_STOP, ""), tone: "faint", action: action("continue_setup", firstSyncWords.startAgain, false), sentence: { text, slot: null }, problem: false };
-    }
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
   }
   return null;

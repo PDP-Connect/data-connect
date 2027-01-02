@@ -12,20 +12,25 @@
 // state, secret handling, or grant/scope enforcement.
 
 /** Every reason this classifier can return. The code list is the source of truth: the sync-cause words test reads it. */
+import { INGEST_STORAGE_FULL, isStorageFullCode } from "../lib/storage-full.ts";
+
 export const RUNTIME_FAILURE_REASONS = [
   "interaction_handler_invalid_response",
   "connector_protocol_violation",
   "runtime_error",
+  INGEST_STORAGE_FULL,
 ] as const;
 
 type FailureReason = (typeof RUNTIME_FAILURE_REASONS)[number];
 
 interface RuntimeError extends Error {
+  code?: string;
   failure_reason?: string;
 }
 
 export function classifyRuntimeFailure(err: unknown): FailureReason {
   const error = err as RuntimeError | undefined;
+  if (isStorageFullCode(error?.code)) return INGEST_STORAGE_FULL;
   if (typeof error?.failure_reason === "string" && error.failure_reason.trim()) {
     return error.failure_reason as FailureReason;
   }

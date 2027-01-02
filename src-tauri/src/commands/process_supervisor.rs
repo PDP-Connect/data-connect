@@ -257,6 +257,7 @@ impl EventSink for TauriEventSink {
 
 #[derive(Debug)]
 pub enum SupervisorError {
+    DiskFull,
     Io(io::Error),
     Message(String),
 }
@@ -264,6 +265,7 @@ pub enum SupervisorError {
 impl fmt::Display for SupervisorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::DiskFull => formatter.write_str("No free disk space"),
             Self::Io(error) => write!(formatter, "{error}"),
             Self::Message(message) => formatter.write_str(message),
         }
@@ -629,7 +631,7 @@ impl Supervisor {
                 port,
                 stop_budget,
             }),
-            Ok(Err(error)) => Err(SupervisorError::Message(error)),
+            Ok(Err(error)) => Err(error),
             Err(_) => Err(SupervisorError::Message(
                 "supervisor stopped before reporting readiness".to_string(),
             )),
@@ -726,6 +728,11 @@ impl Drop for SupervisorHandle {
     }
 }
 
+// Only the staged server reserves this exit code; unrelated processes do not.
+fn startup_disk_full_exit(label: &str, code: Option<i32>) -> bool {
+    label == "reference-implementation" && code == Some(74)
+}
+
 fn run_supervisor(
     spec: ProcessSpec,
     mut port: u16,
@@ -733,7 +740,7 @@ fn run_supervisor(
     state: Arc<SupervisorState>,
     sink: Arc<dyn EventSink>,
     observer: Arc<dyn ProcessObserver>,
-    ready_sender: mpsc::Sender<Result<u16, String>>,
+    ready_sender: mpsc::Sender<Result<u16, SupervisorError>>,
 ) {
     let mut restart_count = 0;
     let mut readiness_reported = false;
@@ -770,7 +777,7 @@ fn run_supervisor(
         if state.stopping.load(Ordering::Acquire) {
             emit_stopped(&spec, &state, &sink);
             if !readiness_reported {
-                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                let _ = ready_sender.send(Err(SupervisorError::Message("supervisor stopped before readiness".to_string())));
             }
             state.finish();
             return;
@@ -780,6 +787,11 @@ fn run_supervisor(
         let spawned = match spawn_process(&spec, port, previous_exit) {
             Ok(spawned) => spawned,
             Err(error) => {
+                if !readiness_reported && matches!(&error, SupervisorError::Io(io) if io.kind() == io::ErrorKind::StorageFull) {
+                    let _ = ready_sender.send(Err(SupervisorError::DiskFull));
+                    state.finish();
+                    return;
+                }
                 if !schedule_restart(
                     &spec,
                     &state,
@@ -789,7 +801,7 @@ fn run_supervisor(
                 ) {
                     if !readiness_reported {
                         let _ = ready_sender
-                            .send(Err(format!("failed to spawn {}: {error}", spec.label)));
+                            .send(Err(SupervisorError::Message(format!("failed to spawn {}: {error}", spec.label))));
                     }
                     state.finish();
                     return;
@@ -806,7 +818,7 @@ fn run_supervisor(
                 *process_group_id = spawned.process_group_id;
             }
         } else {
-            let _ = ready_sender.send(Err("supervisor state was poisoned".to_string()));
+            let _ = ready_sender.send(Err(SupervisorError::Message("supervisor state was poisoned".to_string())));
             state.finish();
             return;
         }
@@ -841,7 +853,7 @@ fn run_supervisor(
             ReadinessOutcome::Exited(status) => {
                 previous_exit = PREVIOUS_EXIT_SELF;
                 if let Err(error) = stop_current_child(&spec, &state) {
-                    let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                    let _ = ready_sender.send(Err(SupervisorError::Message(format!("failed to clean up {}: {error}", spec.label))));
                     log::error!("[{}] failed to clean up exited process tree: {error}", spec.label);
                     state.finish();
                     return;
@@ -855,6 +867,11 @@ fn run_supervisor(
                         code: status.code(),
                     },
                 );
+                if !readiness_reported && startup_disk_full_exit(&spec.label, status.code()) {
+                    let _ = ready_sender.send(Err(SupervisorError::DiskFull));
+                    state.finish();
+                    return;
+                }
                 format!("{} exited before readiness ({status})", spec.label)
             }
             ReadinessOutcome::Failed(message) => {
@@ -871,7 +888,7 @@ fn run_supervisor(
                     Ok(None) => {}
                     Err(error) => {
                         log::error!("[{}] failed to stop after readiness timeout: {error}", spec.label);
-                        let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                        let _ = ready_sender.send(Err(SupervisorError::Message(format!("failed to clean up {}: {error}", spec.label))));
                         state.finish();
                         return;
                     }
@@ -883,7 +900,7 @@ fn run_supervisor(
                 emit_stopped(&spec, &state, &sink);
                 if !readiness_reported {
                     let _ =
-                        ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                        ready_sender.send(Err(SupervisorError::Message("supervisor stopped before readiness".to_string())));
                 }
                 state.finish();
                 return;
@@ -893,7 +910,7 @@ fn run_supervisor(
         if state.stopping.load(Ordering::Acquire) {
             emit_stopped(&spec, &state, &sink);
             if !readiness_reported {
-                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                let _ = ready_sender.send(Err(SupervisorError::Message("supervisor stopped before readiness".to_string())));
             }
             state.finish();
             return;
@@ -901,7 +918,7 @@ fn run_supervisor(
 
         if !schedule_restart(&spec, &state, &sink, &mut restart_count, "readiness failed") {
             if !readiness_reported {
-                let _ = ready_sender.send(Err(readiness_failure));
+                let _ = ready_sender.send(Err(SupervisorError::Message(readiness_failure)));
             }
             state.finish();
             return;
@@ -4296,4 +4313,14 @@ setInterval(() => {{}}, 1000);
             self.0.emit(event);
         }
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn staged_server_disk_full_exit_is_typed() {
+    assert!(startup_disk_full_exit("reference-implementation", Some(74)));
+    assert!(!startup_disk_full_exit("console", Some(74)));
+    assert!(!startup_disk_full_exit("reference-implementation", Some(1)));
+    assert!(!startup_disk_full_exit("reference-implementation", None));
 }

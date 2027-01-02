@@ -32,6 +32,8 @@ DataConnect does not tell you about new versions. To update, quit it
 (**Settings > This computer > Quit DataConnect**), download the new installer
 and replace the app. Your data stays.
 
+Removing the desktop app does not delete your data or settings. They stay in dev.dataconnect in your system’s app data folder (Mac: ~/Library/Application Support; Windows: %APPDATA%; Linux: ~/.local/share or $XDG_DATA_HOME). A downloaded browser stays in .dataconnect/browsers in your home folder. Launch at login stays in your system’s startup items; turn it off in Settings before removing the app.
+
 ## Run on your own server
 
 Run this on a Linux server with Docker. It makes DataConnect available on

@@ -95,3 +95,17 @@ test("the product surface is fixed to DataConnect with PDPP attribution", async 
   assert.match(manifest, /name: identity\.name,/)
   assert.doesNotMatch(manifest, /pdpp-favicon/)
 })
+
+
+test("removing the desktop app describes retained data, browser and login setting in Settings and README", async () => {
+  const [about, readme] = await Promise.all([
+    readFile(`${HERE}about-section.tsx`, "utf8"),
+    readFile(new URL("../../../../../../README.md", import.meta.url), "utf8"),
+  ]);
+  for (const text of [about, readme]) {
+    assert.match(text, /Removing the desktop app does not delete your data/);
+    assert.match(text, /Launch at login/);
+  }
+  assert.match(readme, /dev\.dataconnect/);
+  assert.match(readme, /\.dataconnect\/browsers/);
+});

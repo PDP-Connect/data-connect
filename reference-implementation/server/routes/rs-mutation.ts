@@ -29,6 +29,7 @@
 // the routes touch is injected via `MountRsMutationContext` so the adapter never
 // reaches back into the `buildRsApp` closure or speaks SQL directly.
 
+import { INGEST_STORAGE_FULL, STORAGE_FULL_WORDS } from "../../lib/storage-full.ts";
 import { BlobUploadRefusal, type StagedBlob, withBlobUpload } from "../stores/blob-pieces.ts";
 import {
   type BearerActor,
@@ -1469,7 +1470,9 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ) {
           const mappedMessage =
             opErr instanceof RecordsIngestSystemicFailureError
-              ? opErr.code === "connector_instance_busy"
+              ? opErr.code === INGEST_STORAGE_FULL
+                ? STORAGE_FULL_WORDS
+                : opErr.code === "connector_instance_busy"
                 ? "DataConnect is busy saving other data; retry later."
                 : opErr.code === "connector_instance_storage_stalled"
                   ? "DataConnect's storage has not finished a write for too long; the write was cancelled."
