@@ -8,7 +8,7 @@ import { makeFixture } from "./helpers/pairwise-rs-read-fixture.ts";
 import Database from "./helpers/sqlite-driver.ts";
 
 // A connector has many streams, and which connections a person can read does not depend on the stream. Asking again for
-// each stream made the list of connectors slower with every source (tnunamak/backlog#713).
+// each stream made the list of connectors slower with every source.
 
 type Call = (this: { source: string }, ...args: unknown[]) => unknown;
 
