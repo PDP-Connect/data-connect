@@ -94,7 +94,9 @@ function pickDeclaredTimestamp(
   if (!(metadata && data)) {
     return null;
   }
-  const candidates = [metadata.consent_time_field || metadata.event_time_field, metadata.cursor_field].filter(
+  // The server's rule (semanticTimeForStorage): a declared event time alone dates the record; only without one do the others.
+  const declared = metadata.event_time_field ? [metadata.event_time_field] : [metadata.consent_time_field, metadata.cursor_field];
+  const candidates = declared.filter(
     (field, index, all): field is string =>
       typeof field === "string" && field.length > 0 && all.indexOf(field) === index
   );

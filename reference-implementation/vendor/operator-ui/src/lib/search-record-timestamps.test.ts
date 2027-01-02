@@ -107,5 +107,6 @@ test("event declaration prefers an explicit role, and never guesses from a forma
   assert.equal(declaredEventTimeField({ event_date: { type: "string" } }), null);
   const data = { chosen: "2026-05-14", cursor: "2026-05-22" };
   assert.equal(pickSearchDisplayTimestamp({ data, metadata: { event_time_field: "chosen", cursor_field: "cursor" } }).field, "chosen");
-  assert.equal(pickSearchDisplayTimestamp({ data, metadata: { consent_time_field: "cursor", event_time_field: "chosen" } }).field, "cursor");
+  assert.equal(pickSearchDisplayTimestamp({ data, metadata: { consent_time_field: "cursor", event_time_field: "chosen" } }).field, "chosen");
+  assert.equal(pickSearchDisplayTimestamp({ data: { cursor: "2026-05-22" }, metadata: { consent_time_field: "cursor", event_time_field: "chosen" } }).isSemantic, false);
 });

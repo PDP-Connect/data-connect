@@ -4,31 +4,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import pg from "pg";
+
 import { makeFixture } from "./helpers/pairwise-rs-read-fixture.ts";
 import Database from "./helpers/sqlite-driver.ts";
 
 // A connector has many streams, and which connections a person can read does not depend on the stream. Asking again for
 // each stream made the list of connectors slower with every source.
 
-type Call = (this: { source: string }, ...args: unknown[]) => unknown;
+type Call = (this: { source?: string }, ...args: unknown[]) => unknown;
 
 async function connectionReadsDuring(run: () => Promise<unknown>): Promise<string[]> {
   const probe = new Database(":memory:");
-  const prototype = probe.prepare("SELECT 1").constructor.prototype as Record<string, Call>;
+  const statement = probe.prepare("SELECT 1").constructor.prototype as Record<string, Call>;
   probe.close();
+  const client = pg.Client.prototype as unknown as Record<string, Call>;
   const seen: string[] = [];
-  const originals = ["all", "get"].map((method) => [method, prototype[method] as Call] as const);
-  for (const [method, original] of originals) {
+  const places = [[statement, "all"], [statement, "get"], [client, "query"]] as const;
+  const originals = places.map(([prototype, method]) => prototype[method] as Call);
+  for (const [index, [prototype, method]] of places.entries()) {
+    const original = originals[index] as Call;
     prototype[method] = function counted(...args) {
+      const first = args[0] as string | { text?: string; values?: unknown[] } | undefined;
+      const [text, values] = this.source !== undefined ? [this.source, args] : typeof first === "string" ? [first, args[1]] : [first?.text ?? "", first?.values];
       // `record_reset_generation` belongs to the saves of the fixture that still settle, not to the list.
-      if (/FROM (?:connector_instances|people)\b/.test(this.source) && !this.source.includes("record_reset_generation")) seen.push(JSON.stringify([this.source, args]));
+      if (/FROM\s+(?:connector_instances|people)\b/.test(text) && !text.includes("record_reset_generation")) seen.push(JSON.stringify([text, values]));
       return original.apply(this, args);
     };
   }
   try {
     await run();
   } finally {
-    for (const [method, original] of originals) prototype[method] = original;
+    for (const [index, [prototype, method]] of places.entries()) prototype[method] = originals[index] as Call;
   }
   return seen;
 }
