@@ -98,6 +98,12 @@ test("a written event clock takes precedence over the calendar-only grouping dat
   assert.equal(recordEventTime("2026-11-25", { starts_at: eventAt }, { starts_at: "event-time" }), eventAt);
 });
 
+test("a date that stands for no date never dates a record", () => {
+  for (const at of ["1970-01-01", "1970-01-01T00:00:00Z", "0001-01-01", "0000-00-00", 1, 0]) {
+    assert.equal(pickSearchDisplayTimestamp({ data: { at }, metadata: { event_time_field: "at" } }).isSemantic, false, String(at));
+  }
+});
+
 test("event declaration prefers an explicit role, and never guesses from a format or a name", () => {
   const dates = { first: { format: "date" }, second: { format: "date-time" } };
   assert.equal(declaredEventTimeField(dates), null);

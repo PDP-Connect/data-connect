@@ -71,18 +71,35 @@ function humanizeFieldName(field: string): string {
 // record date is unambiguous against this boundary.
 const EPOCH_MS_THRESHOLD = 1e12;
 
+// Zero-shaped dates and epoch-adjacent instants providers send to mean "no
+// date". A `0` (Steam's rtime_last_played for a never-played game) renders as
+// 1970-01-01, which reads as real data and sorts to the beginning of the
+// owner's timeline — worse than showing no semantic date at all. Mirrors the
+// ingest-side guard in reference-implementation/server/semantic-time-coercion.ts.
+const SENTINEL_DATE_PREFIXES = ["0000-", "0001-01-01"];
+const EPOCH_SENTINEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function isSentinelTimestamp(value: string): boolean {
+  const lowered = value.toLowerCase();
+  if (SENTINEL_DATE_PREFIXES.some((prefix) => lowered.startsWith(prefix))) {
+    return true;
+  }
+  const parsed = Date.parse(value);
+  return !Number.isNaN(parsed) && Math.abs(parsed) <= EPOCH_SENTINEL_WINDOW_MS;
+}
+
 /**
  * Keep a readable stored string as written. A numeric Unix epoch is already
  * an instant and is serialized to ISO. Unreadable values defer to emitted_at.
  */
 function coerceTimestampValue(value: unknown): string | null {
   if (typeof value === "string") {
-    return readStoredTime(value).kind === "unreadable" ? null : value;
+    return readStoredTime(value).kind === "unreadable" || isSentinelTimestamp(value.trim()) ? null : value;
   }
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     const ms = value >= EPOCH_MS_THRESHOLD ? value : value * 1000;
     const date = new Date(ms);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    return Number.isNaN(date.getTime()) || Math.abs(ms) <= EPOCH_SENTINEL_WINDOW_MS ? null : date.toISOString();
   }
   return null;
 }

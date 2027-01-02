@@ -432,13 +432,15 @@ function failurePresentation(
   }
   // DataConnect closing mid-copy is a recorded cause, so the "doesn't know why" sentence does not apply.
   const cutOffByClose = !cause.known && reason === CUT_OFF_REASON && note === words.unknownStop;
-  // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
+  // "Nothing was copied" is true only when no batch reached storage. A failure while saving (`ingest_…`) can leave a part
+  // of its first batch saved without a word in the timeline, so the outcome stays unproven then.
+  const someMayBeSaved = facts.hasRetainedRecords || reason?.startsWith("ingest_");
   let title = words.copyFailed(name);
   if (copiedRecords) {
     title = words.partial(name);
   } else if (rejection) {
     title = rejection.title;
-  } else if (!facts.copyingStarted && facts.timelineComplete === true) {
+  } else if (!facts.copyingStarted && facts.timelineComplete === true && !someMayBeSaved) {
     title = words.nothingCopied(name);
   }
 
