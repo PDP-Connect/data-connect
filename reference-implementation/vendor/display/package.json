@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "license": "Apache-2.0"

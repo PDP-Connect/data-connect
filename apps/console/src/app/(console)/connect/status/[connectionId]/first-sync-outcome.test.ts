@@ -757,6 +757,12 @@ test("a cut-off timeline cannot show that nothing was copied", () => {
   assert.equal(unread.title, "Couldn’t sync Amazon.");
 });
 
+test("a failure while saving, or records that are there, cannot show that nothing was copied", () => {
+  const complete = { ...noCounts, timelineComplete: true };
+  assert.equal(firstSyncOutcome(failed, "Amazon", { ...complete, failureReason: "ingest_storage_full" }).title, "Couldn’t sync Amazon.");
+  assert.equal(firstSyncOutcome(failed, "Amazon", { ...complete, hasRetainedRecords: true }).title, "Couldn’t sync Amazon.");
+});
+
 test("only a verified empty result says nothing was copied; an unproven zero says none were confirmed", () => {
   for (const setup_state of ["first_sync_unverified_zero", "first_sync_zero_yield", "first_sync_unverified_missing_counts"] as const) {
     assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "DataConnect couldn’t confirm that any Amazon records were saved.");

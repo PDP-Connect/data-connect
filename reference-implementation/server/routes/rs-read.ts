@@ -27,6 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
+import { type ConnectionReads, connectionReadsForOneRequest } from "../connection-identity.ts";
 import { Readable } from "node:stream";
 import { streamBlob } from "../stores/blob-pieces.ts";
 import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
@@ -639,6 +640,7 @@ export interface MountRsReadContext {
     manifest: ManifestLike;
     grant?: GrantLike | null | undefined;
     person: PersonScope;
+    reads?: ConnectionReads | undefined;
   }) => Promise<unknown>;
   buildConnectorSchemaItem: (args: {
     connectionId?: string | null | undefined;
@@ -1778,6 +1780,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
         };
 
         validateReadQueryKeys("connectors", req.query);
+        const reads = connectionReadsForOneRequest();
 
         let operationInput: Record<string, unknown>;
         let dependencies: Record<string, unknown>;
@@ -1796,6 +1799,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
                 const item = await ctx.buildConnectorDiscoveryItem({
                   manifest: nativeManifest,
                   person: personScopeFromBearer(tokenInfo),
+                  reads,
                   source,
                   storageBinding: nativeStorageBinding,
                 });
@@ -1816,6 +1820,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
                     return ctx.buildConnectorDiscoveryItem({
                       manifest,
                       person: personScopeFromBearer(tokenInfo),
+                      reads,
                       source: ctx.buildSourceDescriptor({ id: connectorId, kind: "connector" }),
                       storageBinding: { connector_id: connectorId },
                     });
@@ -1846,6 +1851,7 @@ export function mountRsConnectors(app: AppLike, ctx: MountRsReadContext): void {
                 grant: tokenInfo.grant,
                 manifest: grantResolved.manifest,
                 person: personScopeFromBearer(tokenInfo),
+                reads,
                 source,
                 storageBinding: grantResolved.storageBinding,
               });

@@ -63,7 +63,7 @@ const streams = [
         is_read: { type: "boolean" },
         is_starred: { type: "boolean" },
         labels: { items: { type: "string" }, type: "array" },
-        received_at: { format: "date-time", type: "string" },
+        received_at: { format: "date-time", type: "string", x_pdpp_role: "event-time" },
         sender_ref: { type: "string" },
         sender_uuid: { format: "uuid", type: "string" },
         size_bytes: { type: "integer" },
@@ -100,6 +100,7 @@ const statusAt = "2026-03-02T08:00:00.000Z";
 const statusData = { id: "2026-03-02", date: "2026-03-02", last_night_average_ms: 48, weekly_average_ms: 51, status: "BALANCED" };
 let statusManifest = garmin;
 let withBody = true;
+let emittedOverride: string | undefined;
 // Since a missing live role no longer erases the installed declaration, a test about one actor field
 // takes the record's other declared actors out of the data, so only the field under test can name someone.
 async function withOnlyActor<T>(field: string, run: () => Promise<T>): Promise<T> {
@@ -131,7 +132,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
       if (stream === "channels") return { data: id === markdownChannel.id ? markdownChannel : channel, emitted_at: data.received_at, expanded: {}, id, object: "record", stream, warnings: [] };
       if (stream === "mail_bodies") return body;
       if (stream === "hrv") return { data: statusData, emitted_at: statusAt, expanded: {}, id: statusData.id, object: "record", stream, warnings: [] };
-      return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
+      return { data, emitted_at: emittedOverride ?? data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
     },
     getStreamMetadata: async (_c: string, stream: string) =>
       stream === "github_activity" ? { expand_capabilities: [], field_capabilities: {} } :
@@ -176,6 +177,20 @@ test("a record with a body keeps plain values and dates under Details, reads yes
   assert.match(details, /Starred<[\s\S]*?>Yes</);
   assert.ok(!html.includes("Is read") && !html.includes("Is starred") && !html.includes(">true<") && !html.includes(">false<"));
   assert.ok(!html.includes("x-mailer") && !html.includes("3f2c9a10") && !html.includes("body-1"), "objects, uuids and ids are not read here");
+});
+
+test("the record page reads a declared date before the copied date", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-07T12:00:00Z") });
+  emittedOverride = "2026-12-06T12:00:00Z";
+  try {
+    const html = await render();
+    assert.match(html.slice(html.indexOf("Lease renewal"), html.indexOf("Hello, the renewal")), /3 days ago/);
+    assert.ok(!/copied on/i.test(html.slice(html.indexOf("Lease renewal"), html.indexOf("Hello, the renewal"))));
+    const undated = await render("channels", {}, channel.id);
+    assert.match(undated, /copied on/i);
+  } finally {
+    emittedOverride = undefined;
+  }
 });
 
 test("the page's title is the record's own subject, not its kind", async () => {

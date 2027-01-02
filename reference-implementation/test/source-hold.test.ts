@@ -230,3 +230,10 @@ test("a source whose connector opens no browser any more waits for no display, h
 test("a source that waits for the person for another reason keeps that reason", () => {
   assert.equal((holdHere([asked, noDisplay()], true) as { reason?: string }).reason, "asked");
 });
+
+
+test("a full disk does not hold a source: once there is space, its next scheduled sync goes on", () => {
+  const full = run({ status: "failed", failureReason: "ingest_storage_full" });
+  assert.equal(waits([full, good]), "start");
+  assert.equal(waits([full, full, good]), "start");
+});

@@ -102,7 +102,7 @@ test("only a source whose capture is an extra is read for it, and it says whethe
   const reads: string[] = [];
   mock.module("../../lib/ref-client.ts", {
     namedExports: {
-      getConnectionUploadSummary: async (id: string) => ({ saved: id === "cin_imported", canAddFolder: id === "cin_imported", folderNext: id === "cin_reading" }),
+      getConnectionUploadSummary: async (id: string) => { if (id === "cin_unchecked") throw new Error("unavailable"); return { saved: id === "cin_imported", canAddFolder: id === "cin_imported", folderNext: id === "cin_reading" }; },
       getConnectionSetupStatus: async (id: string) => { reads.push(id); return { credential: { present: id === "cin_saved" } }; },
       getStaticSecretSetupIfAny: async (connectorId: string) => ({ ...(connectorId === "extra" && { file_upload: { description: "Optional. Older records.", folder_selection: true, acquisition_methods: [] } }), credential_capture: { label: "Backup", sign_in: connectorId !== "extra" } }),
     },
@@ -124,6 +124,9 @@ test("only a source whose capture is an extra is read for it, and it says whethe
     label: "Add the folder that goes with this file", unfinished: null, next: true,
   });
   assert.deepEqual(reads, ["cin_saved", "cin_empty", "cin_imported", "cin_reading"]);
+  const unchecked = await loadOptionalExtra(optional, "extra", "cin_unchecked", {});
+  assert.equal(unchecked?.saved, null);
+  assert.equal(extraActionWords("Backup", unchecked?.saved ?? null), "Backup");
   // A source that was removed or never finished setup, or that could not be read, is not given the folder link.
   for (const source of [{ revoked_at: "2026-12-01T00:00:00Z" }, { status: "revoked" }, { source_visibility: "setup_failed" }, undefined]) {
     assert.equal((await loadOptionalExtra(optional, "extra", "cin_imported", source as never))?.folder, undefined, JSON.stringify(source));

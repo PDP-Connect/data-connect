@@ -70,6 +70,7 @@ import type {
   StreamMetadata,
 } from "../lib/rs-client.ts";
 import {
+  declaredEventTimeField,
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
   recordEventTime,
@@ -1549,7 +1550,7 @@ function toTimeRangeEntry({
     connectorId: summary.connector_id,
     displayAt: typeof sourceTime === "string" && isRealCalendarDay(sourceTime) ? sourceTime : new Date(ms).toISOString(),
     // Always semantic: this path only runs for streams with a declared
-    // consent_time_field (see timeRangeStreamTargets), and only when that
+    // event time (see timeRangeStreamTargets), and only when that
     // field resolved to a valid timestamp on this record (the `ms === null`
     // guard above).
     displayIsSemantic: true,
@@ -1576,9 +1577,10 @@ function timeRangeStreamTargets(
       continue;
     }
     const metadata = lookupSearchTimestampMetadata(timestampMetadata, summary.connector_id, streamName);
-    const consentTimeField = metadata?.consent_time_field;
-    if (typeof consentTimeField === "string" && consentTimeField.length > 0) {
-      const operators = metadata?.consent_time_range_operators ?? [];
+    // Only the date a row shows. Another date of the record is no substitute, even when the server can filter by it.
+    const consentTimeField = metadata?.event_time_field || metadata?.consent_time_field;
+    if (consentTimeField) {
+      const operators = (metadata?.event_time_field ? metadata.event_time_range_operators : metadata?.consent_time_range_operators) ?? [];
       targets.push({ consentTimeField, rangeFilterable: operators.includes("gte") && operators.includes("lt"), streamName });
     }
   }
@@ -1918,6 +1920,7 @@ async function loadTimeRangeFeed(
   const tasks: TimeRangeTask[] = [];
   let unreadable = false;
   let leftOutKinds = false;
+  let unfilterableKinds = false;
 
   for (const summary of filteredSummaries) {
     // EXCLUDE: skip an excluded connection entirely (by either identity).
@@ -1942,6 +1945,7 @@ async function loadTimeRangeFeed(
       if (exclude.streams.size > 0 && exclude.streams.has(streamName)) {
         continue;
       }
+      unfilterableKinds ||= !rangeFilterable;
       tasks.push(
         timeRangeTask({ consentTimeField, rangeFilterable, streamName }, summary, { sinceMs, untilMs, timeZone }, {
           dataSource,
@@ -1973,6 +1977,10 @@ async function loadTimeRangeFeed(
   if (leftOutKinds) warnings.push({
     code: "time_range_undated_kinds",
     message: "Kinds of records without a time are not in this date range.",
+  });
+  if (unfilterableKinds) warnings.push({
+    code: "time_range_unfilterable_kinds",
+    message: "Some kinds cannot be searched by date in full. This list may leave out some of their records.",
   });
   entries.sort((a, b) => (storedTimeSortKey(b.eventAt ?? b.displayAt) ?? -Infinity) - (storedTimeSortKey(a.eventAt ?? a.displayAt) ?? -Infinity));
   const truncated = entries.length > TIME_RANGE_TOTAL_CAP;
@@ -2803,9 +2811,8 @@ function unionServerFilterableFields(
   return union;
 }
 
-/** The range operators a stream declares for its consent time field (the source filters a date window only through these). */
-function declaredRangeOperators(stream: ManifestStream): readonly string[] {
-  const field = stream.consent_time_field;
+/** The range operators declared for the selected time field. */
+function declaredRangeOperators(stream: ManifestStream, field: unknown): readonly string[] {
   const declared = typeof field === "string" ? stream.query?.range_filters?.[field] : undefined;
   return Array.isArray(declared) ? declared.filter((operator): operator is string => typeof operator === "string") : [];
 }
@@ -2828,10 +2835,13 @@ function indexManifestStream(
   if (stream.display?.label) {
     maps.streamDisplayLabels.set(key, stream.display.label);
   }
+  const eventTimeField = declaredEventTimeField(stream.schema?.properties);
   maps.timestampMetadata.set(key, {
     ...declaredListMetadata(stream.schema?.properties),
     consent_time_field: typeof stream.consent_time_field === "string" ? stream.consent_time_field : null,
-    consent_time_range_operators: declaredRangeOperators(stream),
+    consent_time_range_operators: declaredRangeOperators(stream, stream.consent_time_field),
+    event_time_field: eventTimeField,
+    event_time_range_operators: declaredRangeOperators(stream, eventTimeField),
     cursor_field: typeof stream.cursor_field === "string" ? stream.cursor_field : null,
   });
   const props = stream.schema?.properties;
@@ -3236,11 +3246,12 @@ export async function buildPeek(
     const rawData = recordData(record.data);
     // `null` means the field policy could not be read; the body is then never sent.
     let fieldCapabilities: ExplorerFieldCapability[] | null = null;
-    let peekStreamMetadata: { consent_time_field?: string | null; cursor_field?: string | null } | null = null;
+    let peekStreamMetadata: SearchTimestampMetadata | null = null;
     try {
       const metadata = await dataSource.getStreamMetadata(parsed.connectorId, parsed.stream, { connectorInstanceId });
       fieldCapabilities = hasFieldCapabilities(metadata) ? fieldCapabilitiesFromMetadata(metadata) : null;
       peekStreamMetadata = {
+        event_time_field: declaredEventTimeField(undefined, metadata.field_capabilities),
         consent_time_field:
           typeof (metadata as Record<string, unknown>).consent_time_field === "string"
             ? ((metadata as Record<string, unknown>).consent_time_field as string)
@@ -3493,7 +3504,10 @@ function computeBucketRequest(args: {
   const { targets: allTargets } = chartTargets(args.filteredSummaries, args.filterStreams, args.excludeStreams);
   const dateWindow = Boolean(args.since || args.until);
   const scoped = dateWindow ? allTargets.filter(t => !(t.connectionId && args.excludeConnections.has(t.connectionId))) : allTargets;
-  const hasTime = (target: ChartTarget) => Boolean(lookupSearchTimestampMetadata(args.timestampMetadata, target.connectorId, target.stream)?.consent_time_field);
+  const hasTime = (target: ChartTarget) => {
+    const metadata = lookupSearchTimestampMetadata(args.timestampMetadata, target.connectorId, target.stream);
+    return Boolean(metadata?.consent_time_field || metadata?.event_time_field);
+  };
   const targets = dateWindow ? scoped.filter(hasTime) : scoped;
   if (targets.length === 0) {
     return null;

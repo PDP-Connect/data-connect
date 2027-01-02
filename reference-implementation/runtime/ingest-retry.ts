@@ -98,6 +98,8 @@
  * cannot wait longer than `maxAttempts - 1` sleeps each capped at
  * `maxDelayMs`/`maxRetryAfterMs`.
  */
+import { isStorageFullCode } from "../lib/storage-full.ts";
+
 export interface IngestRetryPolicy {
   /** First backoff, before exponential growth and jitter. */
   baseDelayMs: number;
@@ -239,6 +241,10 @@ function ingestAnswerCode(status: number, bodyText: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function isStorageFullAnswer(status: number, bodyText: string): boolean {
+  return isStorageFullCode(ingestAnswerCode(status, bodyText));
 }
 
 export function isBusySavingAnswer(status: number, bodyText: string): boolean {

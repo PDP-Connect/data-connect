@@ -13,7 +13,10 @@
 // Extracted from runtime/index.js: pure response→Error shaping with no
 // runtime state, no secret handling, and no grant/scope enforcement.
 
+import { INGEST_STORAGE_FULL, isStorageFullCode } from "../lib/storage-full.ts";
+
 interface ErrorWithFailureReason extends Error {
+  code?: string;
   failure_reason?: string;
   ingest_failure?: IngestFailureDetail;
   pdpp_error_code?: string;
@@ -38,6 +41,7 @@ interface ErrorResponseData {
 }
 
 export function runtimeFailureReasonFromResponse(status: number, code: string | null | undefined): string | null {
+  if (status >= 500 && isStorageFullCode(code)) return INGEST_STORAGE_FULL;
   if (status === 401) {
     return "authentication_error";
   }
@@ -70,6 +74,7 @@ export function buildHttpFailure(message: string, status: number, bodyText: stri
   if (code) {
     err.pdpp_error_code = code;
   }
+  if (failureReason === INGEST_STORAGE_FULL) err.code = INGEST_STORAGE_FULL;
   err.response_status = status;
   return err;
 }

@@ -56,7 +56,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   const rejectionWarning = rejected === null || rejected <= 0 ? null : firstSyncWords.countRejected(rejected);
   const rejectionIsHeadline = m.outcome === "finished" && ownerHeadline === null;
   const sentenceFacts = {
-    outcome: m.outcome, trigger: m.trigger, viewerIsRunOwner, took, finishedWithGaps: sections.incomplete,
+    outcome: m.outcome, trigger: m.trigger, viewerIsRunOwner, took, finishedWithGaps: sections.incomplete, copiedCount: m.total,
     rejectionWarning: rejectionIsHeadline ? rejectionWarning : null,
     cause: { sentence: cause.sentence, known: cause.known, ...(cause.stoppedByYou ? { stoppedByYou: true as const } : {}), stopHead: cause.stop ? historyStopHead(cause.stop,m.name,m.currentSource?.savingLimitMs) : null },
     waiting, startedAgo: m.started ? relativeTime(m.started, { now, zone, language }) : null, genericStop: STOPPED_SYNC,

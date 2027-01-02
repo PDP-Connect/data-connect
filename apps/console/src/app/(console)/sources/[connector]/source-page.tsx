@@ -964,9 +964,9 @@ export function ConnectorPageView({
     storedCredentialUpdateHref,
   });
   const extraLink = optionalExtra && storedCredentialUpdateHref ? {
-    href: storedCredentialUpdateHref,
+    href: optionalExtra.saved === null ? undefined : storedCredentialUpdateHref,
     words: extraActionWords(optionalExtra.label, optionalExtra.saved),
-    second: [
+    second: optionalExtra.saved === null ? "DataConnect couldn’t check whether one is saved." : [
       !optionalExtra.saved && optionalExtra.reason,
       optionalExtra.currentFile && `In use: ${optionalExtra.currentFile}.`,
       !optionalExtra.folder?.unfinished && optionalExtra.unfinishedFile && `Unfinished upload: ${optionalExtra.unfinishedFile}.`,
@@ -2358,7 +2358,7 @@ function CredentialRepairLinks({
   extra,
 }: {
   /** Set when the capture is an optional extra: its own page and its own words, never a sign-in to replace. */
-  extra: { href: string; words: string; second: string } | null;
+  extra: { href: string | undefined; words: string; second: string } | null;
   /** The saved secret's one name ("key" or "sign-in details"). */
   noun: string;
   /** The top of the page already offers this step: Manage does not repeat the button. */

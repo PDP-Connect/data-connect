@@ -16,10 +16,10 @@ for (const state of [
   "blocked",
   "checking",
 ]) {
-  test(`server practice ${state} has five checks and an honest verdict`, () => {
+  test(`server practice ${state} has six checks and an honest verdict`, () => {
     const model = buildServerPractice(state)!
     const rows = plainServerChecks(model.inputs, model.address, model.probe)
-    assert.equal(rows.length, 5)
+    assert.equal(rows.length, 6)
     assert.doesNotMatch(
       rows.map(row => row.sentence).join(" "),
       /PDPP|readiness|origin|connector|deployment/
@@ -36,6 +36,58 @@ for (const state of [
     )
   })
 }
+
+test("little free space is a warning in Troubleshooting and in its headline", () => {
+  const model = buildServerPractice("fine")!;
+  const rows = plainServerChecks({ ...model.inputs, diskHeadroom: [{
+    freeBytesOnDataFs: 3 * 1024 ** 3, totalBytesOnDataFs: 100 * 1024 ** 3,
+    path: "/data", mountLabel: null, largestRelationBytes: null, largestRelationName: null,
+  }] }, model.address, model.probe);
+  const disk = rows.find(row => row.name === "Free space");
+  assert.equal(disk?.status, "warn");
+  assert.match(disk?.sentence ?? "", /free/i);
+  assert.ok(disk?.action);
+  assert.match(checksHeadline(rows), /1 check needs attention/);
+});
+
+test("enough free space is shown without an unnecessary warning", () => {
+  const model = buildServerPractice("fine")!;
+  const rows = plainServerChecks(model.inputs, model.address, model.probe);
+  const disk = rows.find(row => row.name === "Free space");
+  assert.equal(disk?.status, "ok");
+  assert.match(disk?.sentence ?? "", /20\.0 GiB free/);
+  assert.equal(disk?.action, undefined);
+  assert.equal(checksHeadline(rows), "Everything is working.");
+});
+
+test("unmeasurable data disk is not a passing check", () => {
+  const model = buildServerPractice("fine")!;
+  const rows = plainServerChecks({ ...model.inputs, diskHeadroom: [] }, model.address, model.probe);
+  const disk = rows.find(row => row.name === "Free space")!;
+  assert.equal(checkWord(disk), "Not checked");
+  assert.match(disk.sentence, /could not measure/);
+  assert.doesNotMatch(checksHeadline(rows), /Everything is working/);
+});
+
+test("a PostgreSQL deployment never claims the data disk covers its database disk", () => {
+  const model = buildServerPractice("fine")!;
+  const data = model.inputs.diskHeadroom[0]!;
+  const inputs = { ...model.inputs, databaseBackend: "postgres" as const };
+  const missing = plainServerChecks(inputs, model.address, model.probe);
+  const database = missing.find(row => row.name === "Free space (database)")!;
+  assert.equal(database.status, "info");
+  assert.match(database.sentence, /does not know.*database disk/);
+  assert.equal(checksHeadline(missing), "No checks need action.");
+  const rows = plainServerChecks({ ...inputs, diskHeadroom: [
+    { ...data, mountLabel: "data" },
+    { ...data, mountLabel: "postgres", freeBytesOnDataFs: 3 * 1024 ** 3 },
+  ] }, model.address, model.probe);
+  assert.equal(rows.find(row => row.name === "Free space")?.status, "ok");
+  assert.equal(rows.find(row => row.name === "Free space (database)")?.status, "warn");
+  assert.match(checksHeadline(rows), /1 check needs attention/);
+  const failed = plainServerChecks({ ...inputs, diskHeadroom: [data, { ...data, mountLabel: "postgres", freeBytesOnDataFs: null }] }, model.address, model.probe);
+  assert.equal(checkWord(failed.find(row => row.name === "Free space (database)")!), "Not checked");
+});
 
 test("address repair matches desktop and server capabilities", () => {
   const model = buildServerPractice("fine")!;
@@ -299,7 +351,7 @@ test("the summary counts checks that could not run separately from actionable ch
   assert.equal(checksHeadline(actionable), "1 check needs attention. DataConnect could not check search by meaning.")
   const unreachable = plainServerChecks(unchecked, model.address, { state: "unreachable" })
   assert.equal(checksHeadline(unreachable, undefined, { otherCheckStatus: "unavailable" }), "3 checks could not run. Everything else is working.")
-  assert.deepEqual(unreachable.map(checkWord), ["Working", "Working", "Working", "Not checked", "Not checked"])
+  assert.deepEqual(unreachable.map(checkWord), ["Working", "Working", "Working", "Working", "Not checked", "Not checked"])
   assert.equal(checkWord({ name: "Search", sentence: "Search by meaning is getting ready.", status: "info" }), undefined)
   assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "checking" }), "DataConnect could not check search by meaning.")
 })

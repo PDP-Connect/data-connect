@@ -21,6 +21,22 @@ updates:
     directories:
       - /
       - /playwright-runner
+      - /apps/console
+      - /apps/site
+      - /e2e
+      - /packages/collector-runtime
+      - /packages/connector-protocol
+      - /packages/local-collector
+      - /packages/polyfill-connectors
+      - /reference-implementation
+      - /reference-implementation/vendor/brand
+      - /reference-implementation/vendor/brand-react
+      - /reference-implementation/vendor/cli
+      - /reference-implementation/vendor/display
+      - /reference-implementation/vendor/list-envelope
+      - /reference-implementation/vendor/mcp-server
+      - /reference-implementation/vendor/operator-ui
+      - /reference-implementation/vendor/read-core
     schedule:
       interval: weekly
     # Version updates only; security updates still come.
@@ -80,6 +96,11 @@ updates:
       # Keep soup3 on the 0.9 line that webkit2gtk 3.1 links; soup3 moves only together with webkit2gtk and tauri. See src-tauri/Cargo.toml.
       - dependency-name: soup3
         versions: [">= 0.10.0"]
+      # These two stay on the major version that keyring's Secret Service store uses; they move together with keyring 5. See src-tauri/Cargo.toml.
+      - dependency-name: secret-service
+        versions: [">= 6.0.0"]
+      - dependency-name: zbus
+        versions: [">= 6.0.0"]
     groups:
       cargo:
         applies-to: version-updates

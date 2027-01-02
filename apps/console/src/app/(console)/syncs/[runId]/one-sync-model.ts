@@ -84,6 +84,7 @@ export interface OneSyncSentenceFacts {
   /** How long it ran, in words, when both ends are known. */
   took: string | null;
   finishedWithGaps: boolean;
+  copiedCount?: number | null;
   /** What a finished sync says in place of "finished" when the server rejected records, or null. */
   rejectionWarning?: string | null;
   /** The cause as `resolveSyncCause` read it. */
@@ -113,7 +114,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
   switch (f.outcome) {
     case "finished":
       if (f.rejectionWarning) return `${starter ? `${starter} and it finished` : `${it} finished`}. ${f.rejectionWarning}`;
-      return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
+      return then(f.finishedWithGaps ? `${it} finished. ${f.copiedCount === 0 ? "Nothing was copied." : "Some records weren’t copied."}` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
       if (f.running?.waitingForSave) return WAITING_FOR_SAVE;
       // Keep the newer attribution when known without repeating the elapsed time or changing the status words.

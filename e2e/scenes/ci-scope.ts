@@ -142,3 +142,27 @@ export function parseSlice(text: string): { index: number; count: number } | nul
   const [, index, count] = (/^([1-9]\d?)\/([1-9]\d?)$/.exec(text) ?? []).map(Number)
   return index && count && index <= count ? { count, index } : null
 }
+
+export interface SceneEvidencePlan {
+  readonly parts: readonly { readonly part: string; readonly scenes: readonly string[] }[]
+  readonly sizes: readonly string[]
+  readonly themes: readonly string[]
+}
+
+/** The same selection and partition as shoot, without starting a stack. */
+export function sceneEvidencePlan(
+  all: readonly { readonly id: string }[],
+  scope: "ci" | "all",
+  count: number,
+  themes: readonly string[],
+): SceneEvidencePlan {
+  const selected = scope === "ci" ? ciScenes(all) : all
+  return {
+    parts: Array.from({ length: count }, (_, index) => ({
+      part: `${index + 1}/${count}`,
+      scenes: sceneSlice(selected, index + 1, count).map(scene => scene.id),
+    })),
+    sizes: ["phone", "desktop"],
+    themes,
+  }
+}

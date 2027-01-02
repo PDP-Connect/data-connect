@@ -160,6 +160,8 @@ test("a connection that failed before any service answered says to check the con
     "fetch failed: Connect Timeout Error (UND_ERR_CONNECT_TIMEOUT)",
     "page.goto: net::ERR_INTERNET_DISCONNECTED at https://example.test/",
     "page.goto: net::ERR_NAME_NOT_RESOLVED at https://example.test/",
+    "page.goto: net::ERR_NETWORK_CHANGED at https://example.test/",
+    "page.goto: net::ERR_CONNECTION_CLOSED at https://example.test/",
   ]) for (const retryable of [true, false]) {
     const cause = failed({ message, retryable });
     assert.equal(cause.sentence, words, message);
@@ -227,4 +229,16 @@ test("an explicit sign-in refusal wins over incidental maintenance text", () => 
     assert.equal(cause.credentialRejected, true);
     assert.equal(cause.action, "Sign in again");
   }
+});
+
+
+test("a typed storage-full error names the disk and offers only a user retry", () => {
+  for (const reason of ["ENOSPC", "SQLITE_FULL", "ingest_storage_full"]) {
+    const cause = resolveSyncCause({ reason }, "Example");
+    assert.match(cause.sentence, /no free disk space.*Free some space, then try again/);
+    assert.equal(cause.stop?.retry, false);
+    assert.equal(cause.stop?.button, true);
+  }
+  const textOnly = resolveSyncCause({ reason: "ingest_retries_exhausted", error: "ENOSPC" }, "Example");
+  assert.doesNotMatch(textOnly.sentence, /no free space/);
 });

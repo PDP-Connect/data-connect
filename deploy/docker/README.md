@@ -29,8 +29,13 @@ identity contract.
   made for a server with 4 GB.
 - Disk: about 4 GB for the images, up to 3 GB more for the newer image during an update, and
   room for your data and for a backup of it. The production database can use about 8 GB
-  more for a while when it writes a lot. DataConnect warns under Settings >
-  Troubleshooting when less than 5 GB is free.
+  more for a while when it writes a lot. Under Settings > Troubleshooting >
+  Free space, DataConnect says “Disk space is running low” when less than
+  5 GiB (about 5.4 GB) is free. Make more room on this disk before updating
+  or restarting DataConnect. PostgreSQL has a separate Free space (database)
+  check. For it, set `PDPP_PG_DISK_PATH` to a folder on the disk of PostgreSQL
+  that DataConnect can read; without it, DataConnect does not know how much
+  space that disk has.
 - Outgoing internet access: to `ghcr.io` for DataConnect and the support for each service,
   to Docker Hub for PostgreSQL, to `huggingface.co` for the model that searches by meaning,
   and to the services you connect.

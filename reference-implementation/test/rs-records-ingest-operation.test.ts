@@ -955,3 +955,17 @@ test("rs.records.ingest hosted mode marks accepted replay bytes stale with bound
     },
   ]);
 });
+
+
+test("a storage-full code stops the whole batch without rejecting its records as invalid", async () => {
+  for (const code of ["ENOSPC", "SQLITE_FULL"]) {
+    await assert.rejects(
+      () => executeRecordsIngest(defaultInput(), defaultDeps({ ingestRecord: () => { throw Object.assign(new Error("opaque storage message"), { code }); } })),
+      (err: unknown) => err instanceof RecordsIngestSystemicFailureError && err.code === "ingest_storage_full",
+    );
+  }
+  await assert.rejects(
+    () => executeRecordsIngest(defaultInput(), defaultDeps({ ingestRecord: () => { throw new Error("ENOSPC SQLITE_FULL"); } })),
+    (err: unknown) => err instanceof RecordsIngestSystemicFailureError && err.code === "ingest_batch_storage_error",
+  );
+});

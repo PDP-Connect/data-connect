@@ -5,7 +5,6 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
 import { chooseToAdd, wasChosenToAdd } from "./chosen-to-add.ts";
@@ -32,7 +31,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
         {view.kind === "installing" ? <p>{gettingReadyCopy.installingNext}</p> : null}
       </div>
     );
-    return view.kind === "checking" ? <BoundedLoading>{progress}</BoundedLoading> : progress;
+    return progress;
   }
   // One action at a time: Add before the press, then Try again or Check again after a failure.
   const label = view.kind === "idle" ? gettingReadyCopy.add(name) : view.kind === "unconfirmed" ? gettingReadyCopy.checkAgain : gettingReadyCopy.retry;

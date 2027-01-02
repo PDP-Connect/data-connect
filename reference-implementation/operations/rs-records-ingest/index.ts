@@ -33,6 +33,7 @@
  *   `process` / `process.env`.
  */
 
+import { INGEST_STORAGE_FULL, isStorageFullCode, STORAGE_FULL_WORDS } from "../../lib/storage-full.ts";
 import { storableRecord } from "../../lib/storable-text.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../../lib/whole-number-digits.ts";
 
@@ -260,17 +261,19 @@ export class RecordsIngestSystemicFailureError extends Error {
    * failure. `connector_instance_storage_stalled` when a writer holding the gate outlived its hold limit and
    * has not settled. A client that waits without bound may do so only for the first: the others can persist.
    */
-  readonly code: "ingest_batch_storage_error" | "connector_instance_busy" | "connector_instance_storage_stalled";
+  readonly code: "ingest_batch_storage_error" | "connector_instance_busy" | "connector_instance_storage_stalled" | typeof INGEST_STORAGE_FULL;
   readonly retryableFailureCount: number;
 
-  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions & { kind?: "busy" | "stalled" | "storage" }) {
+  constructor(streamName: string, retryableFailureCount: number, submittedCount: number, options?: ErrorOptions & { kind?: "busy" | "stalled" | "storage" | "full" }) {
     super(
-      `Ingest for stream '${streamName}' had ${retryableFailureCount} systemic/retryable record failure(s) out of ${submittedCount} submitted; retry the batch`,
+      options?.kind === "full" ? STORAGE_FULL_WORDS : `Ingest for stream '${streamName}' had ${retryableFailureCount} systemic/retryable record failure(s) out of ${submittedCount} submitted; retry the batch`,
       options
     );
     this.name = "RecordsIngestSystemicFailureError";
     this.code =
-      options?.kind === "busy"
+      options?.kind === "full"
+        ? INGEST_STORAGE_FULL
+        : options?.kind === "busy"
         ? "connector_instance_busy"
         : options?.kind === "stalled"
           ? "connector_instance_storage_stalled"
@@ -737,7 +740,8 @@ const STALLED_LINE_CODE = "connector_instance_storage_stalled";
  * hold limit (waiting may never end). `busy` when every retryable line failed only because a live writer held
  * the gate (saving is queued: waiting always ends). Anything else is an ordinary storage failure.
  */
-function retryableFailureKind(lineErrors: readonly (IngestLineFailure | null)[]): "busy" | "stalled" | "storage" {
+function retryableFailureKind(lineErrors: readonly (IngestLineFailure | null)[]): "busy" | "stalled" | "storage" | "full" {
+  if (lineErrors.some((error) => error?.retryable && isStorageFullCode(error.code))) return "full";
   let any = false;
   let allBusy = true;
   for (const error of lineErrors) {

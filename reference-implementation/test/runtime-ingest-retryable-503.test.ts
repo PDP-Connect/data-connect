@@ -582,3 +582,13 @@ test("each HTTP ingest rejection has its attempt status on the same run", async 
     return [data.attempt, data.http_status, event.request_id];
   }), [[1, 503, "req_ingest_fixture_1"], [2, 503, "req_ingest_fixture_2"]]);
 });
+
+
+test("typed disk-full answers end the sync on the first attempt, without a retry", async () => {
+  for (const answer of [{ status: 507, code: "ingest_storage_full" }, { status: 503, code: "ENOSPC" }, { status: 503, code: "SQLITE_FULL" }]) {
+    const outcome = await runAgainstScript([answer], { maxAttempts: 3 });
+    assert.equal(outcome.ingestAttempts, 1);
+    assert.deepEqual(outcome.sleeps, []);
+    assert.equal(failureOf(outcome).failure_reason, "ingest_storage_full");
+  }
+});

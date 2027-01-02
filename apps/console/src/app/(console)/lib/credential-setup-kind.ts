@@ -20,7 +20,7 @@ export function extraReason(description: string | null | undefined): string | un
 }
 
 /** The button for an optional extra, in the connector's own label. "Optional" is dropped: "Add Optional …" reads wrong. */
-export function extraActionWords(label: string, saved: boolean): string {
+export function extraActionWords(label: string, saved: boolean | null): string {
   const what = label.replace(LEADING_OPTIONAL, "").replace(/\s*\(optional\)\s*$/iu, "") || label;
-  return `${saved ? "Change" : "Add"} ${what}`;
+  return saved === null ? what : `${saved ? "Change" : "Add"} ${what}`;
 }

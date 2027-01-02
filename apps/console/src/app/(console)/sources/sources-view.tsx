@@ -22,7 +22,7 @@ import { useRouter } from "next/navigation";
 import { Suspense, use, useCallback, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
-import { NOT_FULLY_UP_TO_DATE, sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
+import { NOT_FULLY_UP_TO_DATE, sourcesNeedsLabel, connectorReinstallWords, firstSyncWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
 import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
@@ -186,7 +186,7 @@ export function SourcesView({
           </li></ul></RowGroup>
         ) : null}
 
-      <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
+      <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note={setupAttempts.some(instance => instance.stoppedByPerson) ? "Start a stopped setup again, or continue an unfinished one." : "Continue setting up these data sources."} continueSetup />
       {/* Sources the person removed, and entries holding records from removed ones: after every data source, never among them. */}
       <SourceGroup {...rowProps} counted={!pagingInPlay} instances={[...disconnected, ...archived]} label="Removed" note={`These no longer sync. ${recordsKept(language)}`} />
       </section>
@@ -336,7 +336,7 @@ function SourceRow({
       {manualStartShown ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : syncLabel}</Button> : null}
       {syncAgainShown ? <Button className="rr-g-need-action" disabled={!interactive} onClick={() => setConfirmingReactivate(true)} tone="outlined" type="button">Sync again</Button> : null}
-      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : rowActionShown ? <RowAction
+      {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{instance.stoppedByPerson ? firstSyncWords.startAgain : CONTINUE_SETUP_LABEL}</Link> : rowActionShown ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}

@@ -23,7 +23,8 @@ const read = <T,>(name: string, value: T) => async (): Promise<T> => {
 };
 let diagnosticsReads = 0;
 const healthyDiagnostics = {
-  database: { path: "", top_relations: [] },
+  database: { backend: "sqlite", path: "", top_relations: [] },
+  disk_headroom: [{ path: "/data", free_bytes: 20 * 1024 ** 3, total_bytes: 100 * 1024 ** 3 }],
   environment: [
     { name: "PDPP_OWNER_PASSWORD", provenance: "redacted" },
     { name: "PDPP_REFERENCE_ORIGIN", provenance: "present", value: "https://dataconnect.example" },

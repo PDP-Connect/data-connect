@@ -306,8 +306,10 @@ test("source-list byline prefers a declared person name, then a declared email, 
     record("example", "notes", "id", { ...named, nickname: "opaque_actor_123", mailbox: "", opaque: "person_abc123" }),
   ], [], { listConnectorManifests: async () => [manifest] } as never);
   const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
-  assert.deepEqual(subtitles, ["From Ada Lovelace · Dated Dec\u00a03", "From ada@example.com · Dated Dec\u00a03", "Dated Dec\u00a03"]);
-  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · Dated 4\u00a0Dec");
+  // Each row stands on the day it declares, so the byline does not repeat the day.
+  assert.deepEqual(entries.map(entry => entry.displayAt), entries.map(() => named.when));
+  assert.deepEqual(subtitles, ["From Ada Lovelace", "From ada@example.com", undefined]);
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace");
 });
 
 test("a record from a single filtered source omits that source; the otherwise identical unfiltered row keeps it", async () => {

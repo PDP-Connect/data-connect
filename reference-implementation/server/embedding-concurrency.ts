@@ -49,7 +49,7 @@
  *
  * 3. ONNX Runtime's own threading model (verified against
  *    https://onnxruntime.ai/docs/performance/tune-performance/threading.html
- *    and the installed `onnxruntime-common@1.24.3` SessionOptions type: a
+ *    and the installed `onnxruntime-common@1.31.1` SessionOptions type: a
  *    single inference session defaults to one native thread PER CORE when
  *    `intraOpNumThreads` is left unset — concurrency and per-session
  *    threading are not independent knobs, they compound. A controlled

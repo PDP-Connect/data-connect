@@ -1117,7 +1117,7 @@ test("low_disk_headroom workload hint is absent when footprint is unavailable (S
 
 // ─── multi-mount awareness ──────────────────────────────────────────────────
 
-test("disk_headroom: single entry when pgDiskHeadroom is on same filesystem (total_bytes heuristic)", () => {
+test("disk_headroom: equal-size paths remain two measurements, even with the same filesystem hint", () => {
   const sharedTotal = 100 * 1024 * 1024 * 1024;
   const report = buildDeploymentDiagnostics({
     backend: null,
@@ -1125,21 +1125,26 @@ test("disk_headroom: single entry when pgDiskHeadroom is on same filesystem (tot
     dbPath: ":memory:",
     diskHeadroom: {
       free_bytes: 20 * 1024 * 1024 * 1024,
+      fsid: 42,
       path: "/data",
       total_bytes: sharedTotal,
     },
     env: {},
     indexState: null,
     manifests: [],
-    // Same total_bytes → same FS → deduplicated.
+    // Equal capacity and filesystem hints can describe distinct disks.
     pgDiskHeadroom: {
-      free_bytes: 20 * 1024 * 1024 * 1024,
+      free_bytes: 3 * 1024 * 1024 * 1024,
+      fsid: 42,
       path: "/var/lib/postgresql/data",
       total_bytes: sharedTotal,
     },
   });
-  assert.equal(report.disk_headroom.length, 1, "same FS must be deduplicated to one entry");
-  assert.equal(report.disk_headroom[0]?.mount_label, undefined, "no label for a single FS");
+  assert.equal(report.disk_headroom.length, 2);
+  assert.equal(report.disk_headroom[0]?.mount_label, "data");
+  assert.equal(report.disk_headroom[1]?.mount_label, "postgres");
+  assert.equal(report.disk_headroom[1]?.free_bytes, 3 * 1024 ** 3);
+  assert.ok(report.warnings.some(w => w.code === "low_disk_headroom" && w.message.includes("/var/lib/postgresql/data")));
 });
 
 test("disk_headroom: two entries when pgDiskHeadroom is on a distinct filesystem", () => {

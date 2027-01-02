@@ -47,6 +47,6 @@ test("without the retry flag the same message still asks for a new sign-in", () 
 
 test("the status page, the sync page and its technical details read the run's error that way", () => {
   for (const file of ["./page.tsx", "../../../syncs/[runId]/load-one-sync.ts", "../../../syncs/[runId]/technical-page.tsx"]) {
-    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /flatConnectorError\((terminal\?\.data|failure\.data)\)/, file);
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /(flat|run)ConnectorError\((terminal\?\.data|failure\.data)[,)]/, file);
   }
 });

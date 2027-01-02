@@ -15,7 +15,7 @@ import { resolveRunConnectionId } from "./run-detail-labels.ts";
 import { getCollectedKinds, getCollectionTerminalEvent } from "./collected-kinds.ts";
 import { isRunHandleActive } from "./run-terminal-status.ts";
 import { oneSyncKindNames, oneSyncPractice, type OneSyncModel } from "./one-sync-model.ts";
-import { flatConnectorError } from "../../lib/sync-cause.ts";
+import { runConnectorError } from "../../lib/sync-cause.ts";
 export async function loadOneSync(id: string, params: Record<string,string | undefined>): Promise<{ model: OneSyncModel | null; offset: number; zone: PersonZone; language: string; now: number }> {
   const now = Date.now();
   const [clock, language] = await Promise.all([readPersonClock(), readPersonLanguage()]);
@@ -58,7 +58,11 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,
     outcome, cause: status?.failure?.reason ?? status?.terminal_reason ?? persisted?.cause ?? null,
-    evidence: persisted?.evidence ?? {reason:status?.failure?.reason ?? status?.terminal_reason, error:status?.failure?.connector_error_message ?? status?.failure?.message, connector_error:flatConnectorError(terminal?.data) ?? flatConnectorError(status?.failure)},
+    evidence: {
+      reason: persisted?.evidence?.reason ?? status?.failure?.reason ?? status?.terminal_reason,
+      error: persisted?.evidence?.error ?? status?.failure?.connector_error_message ?? status?.failure?.message,
+      connector_error: persisted?.evidence?.connector_error ?? runConnectorError(terminal?.data, status?.failure),
+    },
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {}),...knownGaps.flatMap(gap => gap.stream ? [gap.stream] : [])]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,

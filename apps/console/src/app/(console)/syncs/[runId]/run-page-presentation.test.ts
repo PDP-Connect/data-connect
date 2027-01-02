@@ -44,4 +44,5 @@ test("collection facts show cancelled and failed partial counts, while zero kind
   // Brief item 3: zero-count kinds are omitted, and an all-zero result says nothing was collected.
   assert.match(source, /collectedKinds\.filter\(\(\{ count \}\) => count > 0\)/);
   assert.match(source, /Nothing was collected\./);
+  assert.match(source, /status === "succeeded_with_gaps" && nothingCopied\) return "Nothing was copied\."/);
 });

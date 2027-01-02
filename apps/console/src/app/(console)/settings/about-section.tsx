@@ -23,6 +23,7 @@ export function AboutSection() {
       <KV>
         <KVRow k="Copyright">© 2026 The PDP-Connect Contributors</KVRow>
       </KV>
+      <p>Removing the desktop app does not delete your data or settings. They stay on your computer, and so does the browser the app downloaded. Turn off Launch at login before you remove the app. The README, under Source, says where the files are.</p>
       <nav aria-label="Product resources" className="rr-g-links">
         <OpenExternalLink
           href={DOCS_URL}

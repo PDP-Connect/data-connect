@@ -115,6 +115,7 @@ const EXPECTED_CODE_TO_STATUS = {
   grant_revoked: 401,
   grant_stream_not_allowed: 403,
   ingest_batch_storage_error: 503,
+  ingest_storage_full: 507,
   insufficient_scope: 403,
   interaction_id_mismatch: 409,
   invalid_argument: 400,

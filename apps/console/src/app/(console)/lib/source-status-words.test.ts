@@ -15,6 +15,26 @@ import { resolveSyncCause, retryPendingForRun, UNRECOGNISED_REASON_STOP } from "
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
 
+test("a generic stop uses the reported next step, and an incompatible version needs an update", () => {
+  const evidence = { reason: "runtime_error", connector_error: { code: "invented_block", recovery_hint: { action: "refresh_credentials" } } };
+  assert.equal(resolveSyncCause(evidence, "Invented").action, "Sign in again");
+  assert.equal(resolveSyncCause(evidence, "Invented").sentence, "Invented asked for a new sign-in.");
+  const failed = { ...fixture(11).last_run!, status: "failed" as const, failure_reason: "protocol_capability_unsupported" };
+  const value = source({ last_run: failed, owner_state: { ...healthyState, resolver: "system_degraded" }, manual_start: { admitted: true } });
+  assert.equal(stopNeedsUpdate(value), true);
+  assert.equal(sourceAnswer(value, { now: NOW, updateReady: true, viewerCanUpdateConnectors: true }).action?.kind, "update_connector");
+  assert.equal(sourceAnswer(value, { now: NOW, updateReady: false }).action, null);
+});
+
+test("a stopped first setup cannot still be waiting for the person", () => {
+  const cancelled = { ...fixture(11).last_run!, status: "cancelled" as const, failure_reason: "owner_cancelled" };
+  const value = source({ last_run: cancelled, owner_state: { ...healthyState, resolver: "needs_owner" }, total_records_state: "known_zero", connection_health: health({ last_success_at: null }), rendered_verdict: verdict("Can’t collect", [requiredAction({ surface: { kind: "provider_interaction" } })]) });
+  const answer = sourceAnswer(value, { now: NOW, viewerIsRunOwner: true });
+  assert.equal(answer.sentence.text, "You stopped setup.");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action?.label, "Start again");
+});
+
 test("a retired setup shell is never connected even with unavailable counts and leftover kinds", () => {
   const value = source({ source_visibility: "setup_failed", status: "revoked", total_records_state: "unobserved", total_records: 0, streams: ["messages"], last_successful_run: null, connection_health: health({ last_success_at: null }) });
   assert.equal(sourceStateSentence(value, { now: NOW, name: "Northwind" }).text, "Example source was never connected.");

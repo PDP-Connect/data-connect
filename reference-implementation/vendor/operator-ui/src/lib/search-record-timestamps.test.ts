@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  declaredEventTimeField,
   lookupSearchTimestampMetadata,
   pickSearchDisplayTimestamp,
   recordEventTime,
@@ -95,4 +96,23 @@ test("pickSearchDisplayTimestamp keeps the canonical field name apart from the h
 test("a written event clock takes precedence over the calendar-only grouping date", () => {
   const eventAt = "2026-11-25 00:30:00";
   assert.equal(recordEventTime("2026-11-25", { starts_at: eventAt }, { starts_at: "event-time" }), eventAt);
+});
+
+test("a date that stands for no date never dates a record", () => {
+  for (const at of ["1970-01-01", "1970-01-01T00:00:00Z", "0001-01-01", "0000-00-00", 1, 0]) {
+    assert.equal(pickSearchDisplayTimestamp({ data: { at }, metadata: { event_time_field: "at" } }).isSemantic, false, String(at));
+  }
+});
+
+test("event declaration prefers an explicit role, and never guesses from a format or a name", () => {
+  const dates = { first: { format: "date" }, second: { format: "date-time" } };
+  assert.equal(declaredEventTimeField(dates), null);
+  assert.equal(declaredEventTimeField({ ...dates, clock: { x_pdpp_role: "event-time" } }), "clock");
+  assert.equal(declaredEventTimeField({ z: { x_pdpp_role: "event-time" }, a: { x_pdpp_role: "event-time" } }), "a");
+  assert.equal(declaredEventTimeField({ birthday: { type: "string", format: "date" } }), null);
+  assert.equal(declaredEventTimeField({ event_date: { type: "string" } }), null);
+  const data = { chosen: "2026-05-14", cursor: "2026-05-22" };
+  assert.equal(pickSearchDisplayTimestamp({ data, metadata: { event_time_field: "chosen", cursor_field: "cursor" } }).field, "chosen");
+  assert.equal(pickSearchDisplayTimestamp({ data, metadata: { consent_time_field: "cursor", event_time_field: "chosen" } }).field, "chosen");
+  assert.equal(pickSearchDisplayTimestamp({ data: { cursor: "2026-05-22" }, metadata: { consent_time_field: "cursor", event_time_field: "chosen" } }).isSemantic, false);
 });

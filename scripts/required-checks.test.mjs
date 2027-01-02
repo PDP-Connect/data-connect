@@ -333,3 +333,39 @@ describe("scheduled runs", () => {
 		expect([...watched].sort()).toEqual(scheduled.sort());
 	});
 });
+
+it("pins conformance artifact exchange to the immutable release workflow actions", () => {
+	const conformance = workflows.find(({ file }) => file === "data-connect-conformance.yml").workflow;
+	const release = workflows.find(({ file }) => file === "release.yml").workflow;
+	const uses = (workflow) =>
+		Object.values(workflow.jobs).flatMap((job) =>
+			(job.steps ?? []).flatMap((step) => step.uses ? [step.uses] : []),
+		);
+	for (const name of ["actions/upload-artifact", "actions/download-artifact"]) {
+		const prefix = name + "@";
+		const releasePins = [...new Set(uses(release).filter((use) => use.startsWith(prefix)))];
+		expect(releasePins).toHaveLength(1);
+		const refs = uses(conformance).filter((use) => use.startsWith(prefix));
+		expect(refs.length).toBeGreaterThan(0);
+		for (const ref of refs) {
+			expect(ref.slice(prefix.length)).toMatch(/^[0-9a-f]{40}$/);
+			expect(ref).toBe(releasePins[0]);
+		}
+	}
+});
+
+it("uses one immutable stable Rust setup action for tests and release", () => {
+	const setup = (file) => {
+		const workflow = workflows.find((entry) => entry.file === file).workflow;
+		return Object.values(workflow.jobs).flatMap((job) =>
+			(job.steps ?? []).filter((step) => step.uses?.startsWith("dtolnay/rust-toolchain@")),
+		);
+	};
+	const steps = [...setup("release.yml"), ...setup("rust-unit-tests.yml")];
+	expect(steps).toHaveLength(2);
+	expect(new Set(steps.map((step) => step.uses)).size).toBe(1);
+	for (const step of steps) {
+		expect(step.uses).toMatch(/^dtolnay\/rust-toolchain@[0-9a-f]{40}$/);
+		expect(step.with.toolchain).toBe("stable");
+	}
+});

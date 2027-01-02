@@ -78,6 +78,7 @@ import {
   type WithholdReason,
   withholdReasonKey,
 } from "./checkpoint-commit-decision.ts";
+import { isStorageFullCode } from "../lib/storage-full.ts";
 import { classifyRuntimeFailure } from "./classify-runtime-failure.ts";
 import {
   type ConnectorConnectionEnvironment,
@@ -145,6 +146,7 @@ import {
   type IngestRetryPolicy,
   isBusySavingAnswer,
   isStorageStalledAnswer,
+  isStorageFullAnswer,
   isRetryableFetchError,
   isRetryableIngestStatus,
   nextIngestRetryDelayMs,
@@ -1508,7 +1510,7 @@ function runtimeFailureDiagnostic(error: unknown): RuntimeFailureDiagnostic | nu
   }
   const codes = causeChain.flatMap((cause) => (cause.code ? [cause.code] : []));
   let retryable: boolean | null = null;
-  if (codes.some((code) => NON_RETRYABLE_RUNTIME_CERTIFICATE_CODES.has(code))) {
+  if (codes.some((code) => isStorageFullCode(code) || NON_RETRYABLE_RUNTIME_CERTIFICATE_CODES.has(code))) {
     retryable = false;
   } else if (codes.some((code) => RETRYABLE_RUNTIME_NETWORK_CODES.has(code))) {
     retryable = true;
@@ -5025,6 +5027,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return response;
       }
       lastRetryableBody = await response.text().catch(() => "");
+      if (isStorageFullAnswer(response.status, lastRetryableBody)) {
+        await recordIngestWait(stream, waitingSince, null);
+        return new Response(lastRetryableBody, { headers: response.headers, status: response.status });
+      }
       const busySaving = isBusySavingAnswer(response.status, lastRetryableBody);
       if (busySaving) {
         busyAnswers += 1;

@@ -9,6 +9,8 @@ export interface SearchTimestampMetadata {
   /** The range operators the manifest declares for the consent time field (`gte`, `lt`, ...); empty when none. */
   consent_time_range_operators?: readonly string[] | null;
   cursor_field?: string | null;
+  event_time_field?: string | null;
+  event_time_range_operators?: readonly string[] | null;
 }
 
 export interface SearchDisplayTimestamp {
@@ -46,6 +48,20 @@ export function lookupSearchTimestampMetadata(
   return metadataByKey.get(searchTimestampMetadataKey(connectorId, stream)) ?? null;
 }
 
+/** The field a stream declares as its event time. The server dates stored records by the same rule (declaredRecordEventTimeField). */
+export function declaredEventTimeField(
+  properties: Readonly<Record<string, unknown>> | undefined,
+  capabilities?: Readonly<Record<string, { role?: unknown; schema?: unknown }>>
+): string | null {
+  const roles: string[] = [];
+  for (const field of new Set([...Object.keys(properties ?? {}), ...Object.keys(capabilities ?? {})])) {
+    const property = properties?.[field] ?? capabilities?.[field]?.schema;
+    const role = capabilities?.[field]?.role ?? (property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined);
+    if (role === "event-time") roles.push(field);
+  }
+  return roles.sort()[0] ?? null;
+}
+
 function humanizeFieldName(field: string): string {
   return field.replace(UNDERSCORE_RE, " ");
 }
@@ -55,18 +71,35 @@ function humanizeFieldName(field: string): string {
 // record date is unambiguous against this boundary.
 const EPOCH_MS_THRESHOLD = 1e12;
 
+// Zero-shaped dates and epoch-adjacent instants providers send to mean "no
+// date". A `0` (Steam's rtime_last_played for a never-played game) renders as
+// 1970-01-01, which reads as real data and sorts to the beginning of the
+// owner's timeline — worse than showing no semantic date at all. Mirrors the
+// ingest-side guard in reference-implementation/server/semantic-time-coercion.ts.
+const SENTINEL_DATE_PREFIXES = ["0000-", "0001-01-01"];
+const EPOCH_SENTINEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function isSentinelTimestamp(value: string): boolean {
+  const lowered = value.toLowerCase();
+  if (SENTINEL_DATE_PREFIXES.some((prefix) => lowered.startsWith(prefix))) {
+    return true;
+  }
+  const parsed = Date.parse(value);
+  return !Number.isNaN(parsed) && Math.abs(parsed) <= EPOCH_SENTINEL_WINDOW_MS;
+}
+
 /**
  * Keep a readable stored string as written. A numeric Unix epoch is already
  * an instant and is serialized to ISO. Unreadable values defer to emitted_at.
  */
 function coerceTimestampValue(value: unknown): string | null {
   if (typeof value === "string") {
-    return readStoredTime(value).kind === "unreadable" ? null : value;
+    return readStoredTime(value).kind === "unreadable" || isSentinelTimestamp(value.trim()) ? null : value;
   }
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     const ms = value >= EPOCH_MS_THRESHOLD ? value : value * 1000;
     const date = new Date(ms);
-    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+    return Number.isNaN(date.getTime()) || Math.abs(ms) <= EPOCH_SENTINEL_WINDOW_MS ? null : date.toISOString();
   }
   return null;
 }
@@ -78,7 +111,9 @@ function pickDeclaredTimestamp(
   if (!(metadata && data)) {
     return null;
   }
-  const candidates = [metadata.consent_time_field, metadata.cursor_field].filter(
+  // The server's rule (semanticTimeForStorage): a declared event time alone dates the record; only without one do the others.
+  const declared = metadata.event_time_field ? [metadata.event_time_field] : [metadata.consent_time_field, metadata.cursor_field];
+  const candidates = declared.filter(
     (field, index, all): field is string =>
       typeof field === "string" && field.length > 0 && all.indexOf(field) === index
   );
@@ -126,7 +161,7 @@ export function recordEventTime(
   for (const [field, role] of Object.entries(roles)) {
     if (role !== "event-time") continue;
     const raw = data[field];
-    const value = typeof raw === "string" ? raw : coerceTimestampValue(raw);
+    const value = coerceTimestampValue(raw);
     const time = readStoredTime(value);
     if (value !== null && (time.kind === "instant" || time.kind === "wall-time")) return value;
   }

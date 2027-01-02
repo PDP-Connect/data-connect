@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords, joinList } from "@pdpp/display/plain-words";
-import { INTEL_MAC_SEARCH_SENTENCE } from "../components/deployment-readiness-rows.ts";
+import { DISK_WARN_BYTES, formatBytes, INTEL_MAC_SEARCH_SENTENCE } from "../components/deployment-readiness-rows.ts";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type {
+  DiskHeadroomInputs,
   RefreshTokenProbe,
   ServerInputs,
   ReadinessStatus,
@@ -31,6 +32,39 @@ export interface PlainCheck {
   action?: string
   href?: string
 }
+function freeSpaceCheck(disk: DiskHeadroomInputs | undefined, database = false): PlainCheck {
+  const name = database ? "Free space (database)" : "Free space";
+  const place = database ? "the database disk" : "the DataConnect data disk";
+  const free = disk?.freeBytesOnDataFs;
+  // No path named: the database may be on another computer. That is a fact to know, not a check that failed.
+  if (database && !disk) {
+    return {
+      name, status: "info",
+      sentence: "DataConnect does not know how much space the database disk has.",
+      action: "To see it here, set PDPP_PG_DISK_PATH to a folder on that disk.",
+    };
+  }
+  if (typeof free !== "number" || !Number.isFinite(free) || free < 0) {
+    return {
+      name, status: "info", couldNotRun: true,
+      unchecked: database ? "database free space" : "free space",
+      sentence: `DataConnect could not measure free space on ${place}.`,
+    };
+  }
+  const low = free < DISK_WARN_BYTES;
+  return {
+    name, status: low ? "warn" : "ok",
+    sentence: `${formatBytes(free)} free on ${place}.${low ? " Disk space is running low." : ""}`,
+    ...(low ? { action: "Make more room on this disk before updating or restarting DataConnect." } : {}),
+  };
+}
+
+function freeSpaceChecks(inputs: ServerInputs): PlainCheck[] {
+  const data = inputs.diskHeadroom.find(disk => disk.mountLabel !== "postgres");
+  const database = inputs.diskHeadroom.find(disk => disk.mountLabel === "postgres");
+  return [freeSpaceCheck(data), ...(inputs.databaseBackend === "postgres" || database ? [freeSpaceCheck(database, true)] : [])];
+}
+
 function storageChecks(inputs: ServerInputs, language: string): PlainCheck[] {
   const health = inputs.vectorIndexHealth
   if (health?.kind === "behind") {
@@ -194,6 +228,7 @@ export function plainServerChecks(
         : {}),
     },
     ...storageChecks(inputs, language),
+    ...freeSpaceChecks(inputs),
     {
       name: "Search",
       status: searchStatus,
@@ -306,7 +341,8 @@ export function buildServerPractice(state: string) {
     return null
   const inputs: ServerInputs = {
     databasePath: "",
-    diskHeadroom: [],
+    databaseBackend: "sqlite",
+    diskHeadroom: [{ freeBytesOnDataFs: 20 * 1024 ** 3, totalBytesOnDataFs: 100 * 1024 ** 3, path: "/data", mountLabel: null, largestRelationBytes: null, largestRelationName: null }],
     embeddingBackendAvailable: true,
     embeddingBackendConfigured: state !== "search-off",
     embeddingDownloadAllowed: true,

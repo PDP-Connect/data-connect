@@ -120,9 +120,10 @@ const RESTART_COUNT_RESET: Duration = Duration::from_secs(600);
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StartupFailureKind {
+pub(crate) enum StartupFailureKind {
     Unknown,
     Server,
+    DiskFull,
     SignIn,
     Console,
     Window,
@@ -169,6 +170,9 @@ fn startup_window_copy(
         UnifiedStatus::Ready => ("DataConnect is ready", false),
         UnifiedStatus::Error => (
             match failure {
+                Some(StartupFailureKind::DiskFull) => {
+                    "This computer has no free disk space. Free some space, then try again."
+                }
                 Some(StartupFailureKind::Server) => {
                     "DataConnect couldn't start its server. Try again or show the log."
                 }
@@ -1388,9 +1392,9 @@ pub(crate) fn prepare_ri_start(
     credential_encryption_key: &str,
     database_encryption_key: &str,
     owner_session_reset: Option<OwnerSessionReset>,
-) -> Result<BTreeMap<OsString, OsString>, String> {
+) -> Result<BTreeMap<OsString, OsString>, BootstrapFailure> {
     fs::create_dir_all(data_dir)
-        .map_err(|error| format!("Failed to create unified data directory: {error}"))?;
+        .map_err(|error| bootstrap_io_failure("Failed to create unified data directory", error))?;
     if let Some(reset) = owner_session_reset {
         crate::atomic_write::write_json_atomically(
             &data_dir.join(RECOVERY_OWNER_SESSION_RESET_FILE),
@@ -1728,7 +1732,7 @@ struct InstallOwnerIdentity {
     sign_in_unavailable: bool,
 }
 
-fn create_startup_identity_dir(data_dir: &Path) -> Result<tempfile::TempDir, String> {
+fn create_startup_identity_dir(data_dir: &Path) -> Result<tempfile::TempDir, BootstrapFailure> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".desktop-startup-");
     #[cfg(unix)]
@@ -1738,7 +1742,7 @@ fn create_startup_identity_dir(data_dir: &Path) -> Result<tempfile::TempDir, Str
     }
     builder
         .tempdir_in(data_dir)
-        .map_err(|error| format!("Could not create the desktop startup directory: {error}"))
+        .map_err(|error| bootstrap_io_failure("Could not create the desktop startup directory", error))
 }
 
 fn consume_startup_identity(path: &Path) -> Result<InstallOwnerIdentity, String> {
@@ -1774,14 +1778,14 @@ fn start_managed_stack(
     remote_access: &RemoteAccessConfig,
     held_ngrok: Option<HeldNgrok>,
     owner_session_reset: Option<OwnerSessionReset>,
-) -> Result<ManagedStackStart, String> {
+) -> Result<ManagedStackStart, BootstrapFailure> {
     if shutdown_has_been_requested(app) {
         if let Some(mut held) = held_ngrok {
             if let Err(error) = crate::remote_access::RemoteAccessProvider::stop(&mut held.provider) {
                 log::error!("Failed to stop held ngrok tunnel during startup cancellation: {error}");
             }
         }
-        return Err("Unified sidecar startup cancelled by shutdown".to_string());
+        return Err("Unified sidecar startup cancelled by shutdown".to_string().into());
     }
     let resource_dir = app
         .path()
@@ -1869,16 +1873,25 @@ fn start_managed_stack(
     )
     .with_observer(lease_observer())
     .start_on_port(preferred_ri_port)
-    .map_err(|error| format!("Failed to start staged RI: {error}"))?;
+    .map_err(|error| {
+        let kind = if matches!(&error, SupervisorError::DiskFull)
+            || matches!(&error, SupervisorError::Io(io) if io.kind() == std::io::ErrorKind::StorageFull)
+        {
+            StartupFailureKind::DiskFull
+        } else {
+            StartupFailureKind::Unknown
+        };
+        BootstrapFailure::at(kind, format!("Failed to start staged RI: {error}"))
+    })?;
     let ri_origin = format!("http://127.0.0.1:{}", ri.port());
     let rs_origin = format!("http://127.0.0.1:{}", ri.port().saturating_add(1));
     let install_owner_identity = match consume_startup_identity(&startup_identity_path) {
         Ok(identity) => identity,
         Err(error) => {
             if let Err(stop_error) = ri.stop() {
-                return Err(format!("{error}; failed to stop staged RI: {stop_error}"));
+                return Err(format!("{error}; failed to stop staged RI: {stop_error}").into());
             }
-            return Err(error);
+            return Err(error.into());
         }
     };
 
@@ -1922,7 +1935,7 @@ fn start_managed_stack(
                     "Failed to start staged console: {error}; failed to stop staged RI: {stop}"
                 ),
                 None => format!("Failed to start staged console: {error}"),
-            });
+            }.into());
         }
     };
     if console.port() != console_port {
@@ -1940,7 +1953,7 @@ fn start_managed_stack(
             } else {
                 format!("; failed to stop: {}", stops.join("; "))
             }
-        ));
+        ).into());
     }
     report_console_port_outcome(
         app,
@@ -3390,7 +3403,8 @@ fn load_bootstrap_secrets(
     })
 }
 
-enum BootstrapFailure {
+#[derive(Debug)]
+pub(crate) enum BootstrapFailure {
     Recovery {
         page: RecoveryPage,
         message: String,
@@ -3427,6 +3441,15 @@ impl From<String> for BootstrapFailure {
             kind: StartupFailureKind::Unknown,
         }
     }
+}
+
+fn bootstrap_io_failure(context: &str, error: std::io::Error) -> BootstrapFailure {
+    let kind = if error.kind() == std::io::ErrorKind::StorageFull {
+        StartupFailureKind::DiskFull
+    } else {
+        StartupFailureKind::Unknown
+    };
+    BootstrapFailure::at(kind, format!("{context}: {error}"))
 }
 
 impl BootstrapFailure {
@@ -3716,7 +3739,7 @@ async fn bootstrap_and_open_console_with_stack_guard(
                 held_ngrok,
                 owner_session_reset,
             )?;
-            publish_managed_start(&app_for_sidecars, result)
+            publish_managed_start(&app_for_sidecars, result).map_err(BootstrapFailure::from)
         })
         .await
         .map_err(|error| format!("Unified sidecar startup task failed: {error}"))??;
@@ -4172,7 +4195,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
             // serves or schedules anything.
             Some(OwnerSessionReset::Recovery),
         )?;
-        publish_managed_start(&app_for_attempt, started)
+        publish_managed_start(&app_for_attempt, started).map_err(BootstrapFailure::from)
     })
     .await
     .map_err(|error| format!("Recovery attempt task failed: {error}"))?;
@@ -4190,7 +4213,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
 
     let (ri_origin, console_url, install_owner_identity) = match result {
         Ok(value) => value,
-        Err(_) => {
+        Err(error) => {
             // A marker the RI did not consume must not reach a later normal
             // start, which would reject every connector credential.
             if let Ok(path) = credential_recovery_state_path(&app) {
@@ -4204,6 +4227,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
             // call unconditionally: it is exactly what every other bootstrap
             // failure path in this file already does.
             teardown_managed_on_error(&app, true, StopReason::VaultKeyRejected);
+            if matches!(error, BootstrapFailure::Other { kind: StartupFailureKind::DiskFull, .. }) {
+                return Err(startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::DiskFull)).message.to_string());
+            }
             return Err(
                 "That code did not open your vault. Check for a typo and try again.".to_string(),
             );
@@ -5075,7 +5101,7 @@ fn tick_autostart_watcher(app: &AppHandle) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RecoveryPage {
+pub(crate) enum RecoveryPage {
     Vault,
     StartupSecrets,
 }
@@ -6038,12 +6064,9 @@ async fn create_or_update_console_window(
             .visible(false)
             // Sizing grounded in measured prior art, not a round number —
             // see ai/research/desktop-app-packaging/vscode-electron-window-state-sizing-precedent-2026.md.
-            // Minimum tracks the sidebar's own collapse breakpoint in
-            // apps/console DashboardShell (`md:` = 768px CSS width), with margin.
             .inner_size(1280.0, 800.0)
-            .min_inner_size(800.0, 600.0)
-            // Clamp to the monitor's work area so the window never opens
-            // larger than a small display (checked on creation only).
+            // The minimum is set after restoring the size, for the actual monitor.
+            // Clamp to the monitor's work area when opening on a small display.
             .prevent_overflow()
             .center()
             // See `decide_console_navigation`'s doc comment for why this
@@ -6062,8 +6085,26 @@ async fn create_or_update_console_window(
         return Err(error);
     }
 
+    // tauri-plugin-window-state restores a saved SIZE in physical pixels with
+    // no monitor/work-area check (only saved POSITION is validated against
+    // available_monitors() before being applied) — see
+    // ai/research/desktop-app-packaging/tauri-2-window-sizing-is-logical-pixels-but-window-state-restore-size-skips-monitor-clamping-2026.md.
+    // Its restore runs synchronously during build(), before we set the actual
+    // monitor-dependent minimum. Remember the monitor before writing bounds:
+    // the writes themselves can produce move/resize events.
+    let last_monitor = Mutex::new(None);
+    clamp_to_current_monitor(&window, &last_monitor, None);
     let window_for_close = window.clone();
     window.on_window_event(move |event| {
+        match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                clamp_to_current_monitor(&window_for_close, &last_monitor, None);
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                clamp_to_current_monitor(&window_for_close, &last_monitor, Some(*scale_factor));
+            }
+            _ => {}
+        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             // Cached, in-memory read only -- this handler runs on the
             // GTK/tao window-event thread, which also owns titlebar
@@ -6094,16 +6135,6 @@ async fn create_or_update_console_window(
             // existed; the tray's Quit is what reaches request_shutdown.
         }
     });
-    // tauri-plugin-window-state restores a saved SIZE in physical pixels with
-    // no monitor/work-area check (only saved POSITION is validated against
-    // available_monitors() before being applied) — see
-    // ai/research/desktop-app-packaging/tauri-2-window-sizing-is-logical-pixels-but-window-state-restore-size-skips-monitor-clamping-2026.md.
-    // A size saved while a larger/differently-scaled monitor was connected
-    // can be re-applied verbatim to a smaller current monitor. Its restore
-    // runs via the plugin's on_window_ready hook, which fires synchronously
-    // during WebviewWindowBuilder::build() above, so by this point any
-    // restored size is already applied and safe to re-clamp.
-    clamp_to_current_monitor(&window);
     if should_show {
         window
             .show()
@@ -6156,43 +6187,120 @@ fn notify_close_to_tray_once(window: &tauri::WebviewWindow) {
     }
 }
 
-/// Re-clamp a window's size (and, if it now falls outside the monitor,
-/// position) to the monitor it currently resides on. A no-op when the
-/// window already fits, when it isn't on the primary/current monitor's
-/// detected bounds, or when the current monitor can't be determined
-/// (headless/CI environments, or a mid-hotplug race) — in all of those
-/// cases we leave the OS/compositor's own placement alone rather than
-/// risk moving the window somewhere worse.
-fn clamp_to_current_monitor(window: &tauri::WebviewWindow) {
+#[derive(Clone, Copy, PartialEq)]
+struct ConsoleMonitor {
+    work_size: tauri::PhysicalSize<u32>,
+    work_position: tauri::PhysicalPosition<i32>,
+    scale: f64,
+    normal_window: bool,
+}
+
+/// The sidebar's preferred minimum is logical (800 × 600). A smaller
+/// work area or a fitting size chosen on a smaller screen takes precedence.
+fn console_minimum_inner_size(
+    chosen: tauri::PhysicalSize<u32>,
+    frame: tauri::PhysicalSize<u32>,
+    work_size: tauri::PhysicalSize<u32>,
+    scale: f64,
+) -> tauri::PhysicalSize<u32> {
+    let available_width = work_size.width.saturating_sub(frame.width).max(1);
+    let available_height = work_size.height.saturating_sub(frame.height).max(1);
+    tauri::PhysicalSize::new(
+        ((800.0 * scale).ceil() as u32)
+            .max(1)
+            .min(available_width)
+            .min(chosen.width.max(1)),
+        ((600.0 * scale).ceil() as u32)
+            .max(1)
+            .min(available_height)
+            .min(chosen.height.max(1)),
+    )
+}
+
+/// Refresh on monitor/scale changes, not every drag or resize on the same
+/// monitor. Leave maximized/fullscreen placement to the OS.
+fn clamp_to_current_monitor(
+    window: &tauri::WebviewWindow,
+    last: &Mutex<Option<ConsoleMonitor>>,
+    scale_override: Option<f64>,
+) {
     let Ok(Some(monitor)) = window.current_monitor() else {
         return;
     };
+    let work = monitor.work_area();
+    let area = if work.size.width > 0 && work.size.height > 0 {
+        (work.size, work.position)
+    } else {
+        (*monitor.size(), *monitor.position())
+    };
+    let current = ConsoleMonitor {
+        work_size: area.0,
+        work_position: area.1,
+        scale: scale_override
+            .unwrap_or_else(|| window.scale_factor().unwrap_or(monitor.scale_factor())),
+        normal_window: !window.is_maximized().unwrap_or(false)
+            && !window.is_fullscreen().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false),
+    };
+    {
+        let Ok(remembered) = last.lock() else {
+            return;
+        };
+        if *remembered == Some(current) {
+            return;
+        }
+    }
     let Ok(size) = window.outer_size() else {
+        return;
+    };
+    let Ok(inner) = window.inner_size() else {
         return;
     };
     let Ok(position) = window.outer_position() else {
         return;
     };
+    {
+        let Ok(mut remembered) = last.lock() else {
+            return;
+        };
+        *remembered = Some(current);
+    }
+    let frame = tauri::PhysicalSize::new(
+        size.width.saturating_sub(inner.width),
+        size.height.saturating_sub(inner.height),
+    );
+    let minimum = console_minimum_inner_size(inner, frame, current.work_size, current.scale);
+    let _ = window.set_min_size(Some(minimum));
 
+    if !current.normal_window {
+        return;
+    }
     let Some((clamped_size, clamped_position)) =
-        clamp_bounds_to_monitor(size, position, *monitor.size(), *monitor.position())
+        clamp_bounds_to_monitor(size, position, current.work_size, current.work_position)
     else {
         return;
     };
-
     log::info!(
         "Clamping console window to current monitor ({}x{} at {},{}): size {}x{}, position {},{}",
-        monitor.size().width,
-        monitor.size().height,
-        monitor.position().x,
-        monitor.position().y,
+        current.work_size.width,
+        current.work_size.height,
+        current.work_position.x,
+        current.work_position.y,
         clamped_size.width,
         clamped_size.height,
         clamped_position.x,
         clamped_position.y
     );
-    let _ = window.set_size(clamped_size);
-    let _ = window.set_position(clamped_position);
+    // set_size takes the client area; the clamping geometry uses the outer frame.
+    if clamped_size != size {
+        let _ = window.set_size(tauri::PhysicalSize::new(
+            clamped_size.width.saturating_sub(frame.width).max(1),
+            clamped_size.height.saturating_sub(frame.height).max(1),
+        ));
+    }
+    if clamped_position != position {
+        let _ = window.set_position(clamped_position);
+    }
 }
 
 /// Pure geometry: shrink `size` to fit within `monitor_size` and clamp
@@ -10591,6 +10699,38 @@ setInterval(() => {}, 1000);
     }
 
     #[test]
+    fn console_minimum_follows_the_smaller_work_area_and_its_scale() {
+        let chosen = tauri::PhysicalSize::new(1600, 1000);
+        let frame = tauri::PhysicalSize::new(16, 40);
+        assert_eq!(
+            console_minimum_inner_size(chosen, frame, tauri::PhysicalSize::new(1920, 1040), 1.0),
+            tauri::PhysicalSize::new(800, 600)
+        );
+        assert_eq!(
+            console_minimum_inner_size(chosen, frame, tauri::PhysicalSize::new(1024, 600), 1.5),
+            tauri::PhysicalSize::new(1008, 560)
+        );
+        assert_eq!(
+            console_minimum_inner_size(chosen, frame, tauri::PhysicalSize::new(1920, 1040), 1.5),
+            tauri::PhysicalSize::new(1200, 900)
+        );
+    }
+
+    #[test]
+    fn console_minimum_does_not_enlarge_a_size_chosen_on_a_smaller_monitor() {
+        let chosen = tauri::PhysicalSize::new(640, 450);
+        assert_eq!(
+            console_minimum_inner_size(
+                chosen,
+                tauri::PhysicalSize::new(16, 40),
+                tauri::PhysicalSize::new(1920, 1040),
+                1.0,
+            ),
+            chosen
+        );
+    }
+
+    #[test]
     fn clamp_to_monitor_is_a_noop_when_the_window_already_fits() {
         let size = tauri::PhysicalSize::new(1280, 800);
         let position = tauri::PhysicalPosition::new(100, 100);
@@ -12184,4 +12324,21 @@ setInterval(() => {}, 1000);
             "empty is ignored"
         );
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn startup_disk_full_copy_asks_owner_to_free_space() {
+    let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::DiskFull));
+    assert!(copy.failed);
+    assert!(copy.message.contains("Free some space, then try again"));
+    assert!(matches!(
+        bootstrap_io_failure("test", std::io::Error::from(std::io::ErrorKind::StorageFull)),
+        BootstrapFailure::Other { kind: StartupFailureKind::DiskFull, .. }
+    ));
+    assert!(matches!(
+        bootstrap_io_failure("test", std::io::Error::other("ENOSPC")),
+        BootstrapFailure::Other { kind: StartupFailureKind::Unknown, .. }
+    ));
 }

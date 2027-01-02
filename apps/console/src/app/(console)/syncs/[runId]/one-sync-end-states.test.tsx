@@ -85,6 +85,12 @@ test("finished with some kinds not copied: each kind says why, or says DataConne
   assertQuiet(page, "finished with gaps");
 });
 
+test("zero records with a gap never says that some were copied", async () => {
+  const page = await render({ outcome: "finished", trigger: "manual", kinds: [], total: 0, missing: [{ name: "records", canRetry: false }], currentSource: undefined });
+  assert.match(page.sentence, /Nothing was copied\./);
+  assert.doesNotMatch(page.body, /Some records/);
+});
+
 test("stopped by the person: one sentence for who started and stopped it, no second reason, no source setup state", async () => {
   const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "records", canRetry: false, reason: "Northwind asked DataConnect to try again later." }], retryHref: "/connect/browser-session/northwind", currentSource: NEXT_STEP });
   assert.equal(page.sentence, "You started this sync and stopped it before it finished.");

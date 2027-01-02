@@ -31,13 +31,14 @@ export type {
  * native npm module), so it carries no native compiled dependency and can
  * ship in this bundle like any other filesystem-class connector. Apple
  * Photos carries no native compiled or external subprocess dependency.
- * Google Messages is not here: it signs in through a browser on the server.
+ * Browser-bound connectors are not here: they sign in through a browser
+ * on the server.
  *
  * Signal is intentionally NOT included here yet. Its connector source
  * lives at `../connectors/signal/`, imported into this canonical registry
  * from pdpp's history, but `data-connect`'s `packages/local-collector`
  * consumer does not vendor it yet (its committed
- * `collector-definitions.generated.ts` snapshot stops at Google Messages).
+ * `collector-definitions.generated.ts` snapshot does not include Signal).
  * Adding Signal to this registry without a matching data-connect companion
  * change breaks the Cross-Repo Integrity Gate's collector-definitions-
  * snapshot drift check. Per the Move A execution plan §3b, Signal is

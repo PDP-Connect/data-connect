@@ -694,7 +694,7 @@ const semanticWorkWaiters: SemanticWorkWaiter[] = [];
  * (630-836ms median for 100 embeds across 3 runs), because ONNX Runtime
  * already spins up one native thread per core for a single session by
  * default (confirmed against https://onnxruntime.ai/docs/performance/tune-performance/threading.html
- * and the installed onnxruntime-common@1.24.3 SessionOptions type) — eight
+ * and the installed onnxruntime-common@1.31.1 SessionOptions type) — eight
  * concurrent JS-level calls meant eight sessions all fighting over the same
  * physical cores. `resolveEmbeddingConcurrency` fixes this by deriving
  * `workLimit` and `intraOpNumThreads` together so their product never

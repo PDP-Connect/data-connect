@@ -244,6 +244,7 @@ export interface ExplorerWarning {
     // A date window the page could not read to its end for some source: the list is a part of it, never "none".
     | "time_range_cut"
     | "time_range_undated_kinds"
+    | "time_range_unfilterable_kinds"
     | "search_meta_warning"
     | "search_page_limited"
     // Nothing was found, and the search can't prove that it looked at everything it was asked for.

@@ -22,7 +22,7 @@ import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { manifestCredentialKind } from "../../lib/source-status-words.ts";
-import { flatConnectorError, resolveHistorySyncCause, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
+import { flatConnectorError, runConnectorError, resolveHistorySyncCause, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -266,7 +266,8 @@ export default async function RunDetailPage({
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
   const readAt = new Date().getTime();
   const started = relativeTime(startedAt, { now: readAt, language, zone });
-  const stateSentence = stopped ? "It was stopped before it finished." : describeRunState(active, currentAssistance, displayTerminalStatus);
+  const collected = getCollectedKinds(getCollectionTerminalEvent(events));
+  const stateSentence = stopped ? "It was stopped before it finished." : describeRunState(active, currentAssistance, displayTerminalStatus, collected?.every(({ count }) => count === 0) === true);
   const cliCommand = `pdpp ref run timeline ${runId}`;
   const noInstallCommand = `npx -y @pdpp/cli ${cliCommand.slice("pdpp ".length)}`;
   const exploreHref = exploreHrefFromEnvelope(dashboardRoutes, envelope);
@@ -500,8 +501,10 @@ function describeRunState(
   active: boolean,
   assistance: CurrentRunAssistance | null,
   status: TerminalRunStatus,
+  nothingCopied: boolean,
 ): string {
   if (!active) {
+    if (status === "succeeded_with_gaps" && nothingCopied) return "Nothing was copied.";
     return describeSettledSyncDetailStatus(status);
   }
   if (assistance?.ownerAction === "act_elsewhere") {
@@ -1213,6 +1216,7 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
       return [
         ["reason", reasonWithCode(runStatus.failure.reason ?? runStatus.terminal_reason, sourceName, flatConnectorError(runStatus.failure), credentialKind)],
         ["origin", runStatus.failure.origin ?? "—"],
+        ...(flatConnectorError(runStatus.failure)?.retryable === true ? [["connector retry", "The connector says trying again may help."] as [string, ReactNode]] : []),
         ...(runStatus.failure.message ? [["message", runStatus.failure.message] as [string, ReactNode]] : []),
         ...(runStatus.failure.connector_error_message
           ? [["connector", runStatus.failure.connector_error_message] as [string, ReactNode]]
@@ -1228,8 +1232,9 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   const connectorMessage =
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
-    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, flatConnectorError(failure.data), credentialKind)],
+    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, runConnectorError(failure.data, runStatus?.failure), credentialKind)],
     ["retries by itself", enumLabel(runFailureRetryability(failure.data.known_gaps)) ?? "—"],
+    ...(failure.data.connector_error_retryable === true || flatConnectorError(runStatus?.failure)?.retryable === true ? [["connector retry", "The connector says trying again may help."] as [string, ReactNode]] : []),
     ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),
     ...(connectorMessage ? [["connector", connectorMessage] as [string, ReactNode]] : []),

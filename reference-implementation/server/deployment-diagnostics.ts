@@ -193,9 +193,7 @@ export interface PhysicalFootprint {
 export interface DiskHeadroom {
   // Bytes available to the process on the filesystem hosting `path`.
   readonly free_bytes: number | null;
-  // Filesystem identifier from statfs(). Used to deduplicate multi-mount
-  // probes that land on the same device. null when statfs() did not expose
-  // it (exotic FS, older Node) — falls back to total_bytes heuristic.
+  // Legacy filesystem hint. It is not proof that two paths share a disk.
   readonly fsid?: number | null;
   // Absolute path probed (the filesystem containing the reference data dir).
   readonly path: string;
@@ -246,10 +244,8 @@ export interface DeploymentDiagnosticsInput {
   readonly ownerSignInRequired?: boolean | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
-  // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
-  // The builder deduplicates: if pgDiskHeadroom is on the same filesystem as
-  // diskHeadroom (matched by fsid or, as fallback, total_bytes equality), it
-  // is silently suppressed.
+  // Absent/null = unmeasured or not applicable (SQLite). Both named paths
+  // are reported; equal filesystem types or sizes do not identify a disk.
   readonly pgDiskHeadroom?: DiskHeadroom | null;
   // Physical on-disk database footprint. Optional and pre-computed by the
   // runtime adapter (the pure builder does no I/O). Absent/undefined and an
@@ -379,11 +375,10 @@ export interface DeploymentDiagnosticsReport {
     readonly top_relations: readonly PhysicalRelationSize[] | null;
   };
   // Disk headroom for the filesystems hosting reference data. Ordered:
-  // data directory first; Postgres data mount second (when distinct). Empty
-  // array when all probes failed. Each entry uses the DiskHeadroomEntry shape
-  // (no internal fsid). mount_label is set when more than one distinct FS was
-  // measured ("data", "postgres"). free_bytes/total_bytes are null on probe
-  // failure for that entry.
+  // data directory first; configured Postgres data mount second. Empty
+  // array when no probe ran. Each entry uses the DiskHeadroomEntry shape
+  // (no internal fsid). mount_label identifies the named probes
+  // ("data", "postgres"). free_bytes/total_bytes are null on probe failure.
   readonly disk_headroom: readonly DiskHeadroomEntry[];
   readonly environment: readonly EnvValueReport[];
   // The update of history that older versions wrote, which runs after start-up. Null when there was none to update, or
@@ -946,13 +941,8 @@ function normalizePhysicalFootprint(footprint: PhysicalFootprint | null | undefi
 
 // ─── Disk headroom normalization (multi-mount) ─────────────────────────────
 //
-// Converts one or two raw DiskHeadroom probes into the report's ordered entry
-// array. Deduplication: if the data-dir probe and the PG-data probe land on
-// the same filesystem (determined by fsid match, or — when fsid is absent —
-// by total_bytes equality heuristic), only the data-dir entry is emitted.
-// mount_label is added only when two distinct entries are reported ("data"
-// for the data dir, "postgres" for the PG volume), so single-FS deployments
-// keep the existing terse copy.
+// Report both named paths. Neither equal total space nor equal filesystem
+// type establishes that the database is on the data directory’s disk.
 
 function normalizeSingleEntry(h: DiskHeadroom): DiskHeadroomEntry {
   const free = h.free_bytes;
@@ -962,24 +952,6 @@ function normalizeSingleEntry(h: DiskHeadroom): DiskHeadroomEntry {
     path: h.path,
     total_bytes: typeof total === "number" && Number.isFinite(total) && total >= 0 ? total : null,
   };
-}
-
-function sameFilesystem(a: DiskHeadroom, b: DiskHeadroom): boolean {
-  // Prefer fsid comparison (exact). Fall back to total_bytes equality as a
-  // heuristic — two probes returning identical total byte counts are almost
-  // certainly on the same device. Both falsy = treat as different (report both
-  // rather than silently drop one when we cannot confirm they are the same).
-  const aFsid = a.fsid;
-  const bFsid = b.fsid;
-  if (typeof aFsid === "number" && typeof bFsid === "number") {
-    return aFsid === bFsid;
-  }
-  const aTotal = a.total_bytes;
-  const bTotal = b.total_bytes;
-  if (typeof aTotal === "number" && aTotal > 0 && typeof bTotal === "number" && bTotal > 0) {
-    return aTotal === bTotal;
-  }
-  return false;
 }
 
 function normalizeDiskHeadroomEntries(
@@ -998,13 +970,12 @@ function normalizeDiskHeadroomEntries(
 
   const dataNorm = normalizeSingleEntry(dataDir);
 
-  // Decide whether PG is a distinct filesystem.
-  if (pgDir && !sameFilesystem(dataDir, pgDir)) {
-    // Two distinct filesystems — label both for the UI.
+  if (pgDir) {
+    // Both paths were probed independently; label both for the UI.
     entries.push({ ...dataNorm, mount_label: "data" });
     entries.push({ ...normalizeSingleEntry(pgDir), mount_label: "postgres" });
   } else {
-    // Single filesystem (or no PG probe) — no label; keeps existing copy terse.
+    // No PG probe: preserve the unlabeled data-dir entry for older clients.
     entries.push(dataNorm);
   }
 
@@ -1061,11 +1032,8 @@ export async function probeDiskHeadroom(dataPath: string): Promise<DiskHeadroom>
     const total_bytes = stats.blocks * stats.bsize;
     // Node's StatFs object exposes `ffree`/`files` but not `f_fsid` as a
     // single integer (the raw struct has two 32-bit halves). Synthesize a
-    // numeric fsid from `stats.type` (OS-assigned FS type magic number) and
-    // `total_bytes` — same FS always yields the same pair, which is good
-    // enough for deduplication in practice. If `stats.type` is absent
-    // (older Node), fall back to null so the heuristic in sameFilesystem()
-    // kicks in instead.
+    // numeric legacy hint from `stats.type` and `total_bytes`. This is not
+    // a device identity, so the report never uses it to drop another probe.
     const fsid: number | null =
       typeof (stats as { type?: number }).type === "number"
         ? // biome-ignore lint/suspicious/noBitwiseOperators: `>>> 0` is a deliberate unsigned-32-bit coercion that yields a stable non-negative fsid.
@@ -1108,8 +1076,8 @@ export interface DeploymentDiagnosticsRuntimeDeps {
   readonly getLexicalBackfillProgress?: () => LexicalBackfillProgress | null;
   // Optional: probe the Postgres data volume's filesystem. Only set when the
   // backend is Postgres and the data volume may be a distinct mount from the
-  // data dir (e.g. a dedicated Docker volume). If absent or if it turns out to
-  // be the same FS as the data dir, it is silently suppressed in the report.
+  // data dir (e.g. a dedicated Docker volume). The default runtime probe
+  // uses PDPP_PG_DISK_PATH when PostgreSQL is configured; otherwise unmeasured.
   // IMPORTANT: inside the reference container the Postgres volume may not be
   // mounted. If the path does not exist, probeDiskHeadroom returns
   // { free_bytes: null, total_bytes: null } — never a false green.
@@ -1185,7 +1153,10 @@ export async function collectDeploymentDiagnostics(
   const postgresRelationKeyIndexReport = await resolveOptionalDep(deps.getPostgresRelationKeyIndexReport);
   const historyUpgrade = await resolveOptionalDep(deps.getHistoryUpgradeState);
   const diskHeadroom = await resolveOptionalDep(deps.getDiskHeadroom);
-  const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom);
+  const pgDiskPath = env.PDPP_PG_DISK_PATH?.trim();
+  const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom ?? (
+    resolveStorageBackend(env) === "postgres" && pgDiskPath ? () => probeDiskHeadroom(pgDiskPath) : undefined
+  ));
 
   return buildDeploymentDiagnostics({
     backend,

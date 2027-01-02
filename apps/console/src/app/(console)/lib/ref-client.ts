@@ -2518,8 +2518,8 @@ export interface DeploymentDiagnostics {
   // Optional so a server that omits it still parses.
   history_upgrade?: { state: "running"; percent: number } | { state: "done"; completed_at: string | null } | null;
   // Ordered filesystem entries: data dir first, Postgres data mount second
-  // (when a distinct volume). Empty array when all probes failed or no probes
-  // ran. mount_label is set when more than one distinct FS is reported
+  // (when configured). Empty array when no probes ran; failed probes have
+  // null byte counts. mount_label identifies the separately probed paths
   // ("data", "postgres"). Optional for backward compat with older servers
   // that returned a singular object — callers should use `disk_headroom ?? []`.
   disk_headroom?: ReadonlyArray<{

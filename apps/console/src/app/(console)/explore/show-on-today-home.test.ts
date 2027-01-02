@@ -20,11 +20,11 @@ test("Home hides a selected connection and kind, and restores it when enabled", 
   assert.equal(homeRecordRows(entries, 0, []).length, 2)
 })
 
-test("Home keeps the existing empty messages when nothing qualifies or no records exist", () => {
+test("Home explains hidden records and distinguishes an empty read", () => {
   const entry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" } as never
   const render = (entries: never[], hiddenKinds: { connectionId: string; stream: string }[]) => renderToStaticMarkup(createElement(NewRecords, { language: "en-US", entries, failed: false, hiddenKinds, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0 }))
   assert.match(render([], []), /Your newest records will appear here\./)
-  assert.match(render([entry], [{ connectionId: "one", stream: "messages" }]), /Nothing new to show today\./)
+  assert.match(render([entry], [{ connectionId: "one", stream: "messages" }]), /New records came in/)
 })
 
 const HOME_HREFS = {

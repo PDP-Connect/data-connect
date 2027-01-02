@@ -95,7 +95,7 @@
   },
   "dependencies": {
     "@fastify/formbody": "^9.0.2",
-    "@huggingface/transformers": "^4.3.2",
+    "@huggingface/transformers": "^4.4.0",
     "@ngrok/ngrok": "1.7.0",
     "@opendatalabs/data-connectors-tools": "file:../vendor/data-connectors-tools-708a6cc17d6821fad222a652084f2bc270c40052.tgz",
     "@pdpp/collector-runtime": "*",
@@ -112,7 +112,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "fastify": "^5.12.10",
-    "imapflow": "^2.15.2",
+    "imapflow": "^2.15.3",
     "ipaddr.js": "2.5.0",
     "jose": "6.3.1",
     "linkedom": "^0.18.15",
@@ -127,7 +127,7 @@
     "qs": "^6.17.2",
     "saxes": "^6.0.0",
     "sqlite-vec": "^0.1.9",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "undici": "^8.14.1",
     "web-push": "^4.0.0",
     "ws": "^8.23.4",
@@ -147,7 +147,7 @@
     "jsdom": "^31.3.0",
     "pino-pretty": "^13.2.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "8.4.2"
+    "ultracite": "8.4.3"
   },
   "optionalDependencies": {
     "@opendatalabs/remote-surface": "^1.7.0"

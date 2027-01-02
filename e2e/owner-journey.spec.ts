@@ -13,7 +13,7 @@
  */
 import { expect, test } from "@playwright/test"
 
-const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:1421"
+const BASE_URL = process.env.E2E_BASE_URL ?? ""
 const OWNER_PASSWORD = process.env.E2E_OWNER_PASSWORD ?? ""
 
 // The hermetic harness (E2E_HARNESS_NONCE) runs in a private network namespace
@@ -62,7 +62,7 @@ const OWNER_SURFACES: readonly {
 async function loginAsOwner(
   page: import("@playwright/test").Page
 ): Promise<void> {
-  if (!OWNER_PASSWORD) {
+  if (!OWNER_PASSWORD || !BASE_URL) {
     throw new Error("Run pnpm run test:e2e to start a disposable console.")
   }
   await page.goto(`${BASE_URL}/owner/login?return_to=%2F`)
