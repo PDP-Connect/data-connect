@@ -38,7 +38,7 @@
     "@pdpp/display": "*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.96.0",
+    "lucide-react": "^1.97.0",
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
@@ -50,9 +50,9 @@
     "jsdom": "31.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsx": "^4.23.16",
+    "tsx": "^4.23.18",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "8.4.2"
+    "ultracite": "8.4.3"
   },
   "peerDependencies": {
     "next": "^16.4.6",

@@ -7,7 +7,8 @@ authors = ["DataConnect Team"]
 license = "MIT"
 repository = ""
 edition = "2021"
-rust-version = "1.95.0"
+# The highest version a locked crate asks for (cargo-platform 0.3.5, through tauri-utils).
+rust-version = "1.97.0"
 
 [lib]
 name = "dataconnect_lib"
@@ -124,9 +125,6 @@ wry = { version = "0.58", default-features = false, features = ["os-webview", "l
 # macOS (Linux keeps its existing hand-rolled /proc/<pid>/stat parser,
 # untouched; Windows already has its own #[cfg(not(unix))] no-op path in the
 # same module and does not need this).
-#
-# sysinfo 0.39 requires Rust 1.95 (crates.io rust_version), which sets this
-# crate's rust-version in the package section.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSHTTPCookie", "NSDictionary", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKHTTPCookieStore"] }

@@ -191,7 +191,7 @@ jobs:
             node_arch: arm64
             pkg_target: node22-macos-arm64
             binary_name: playwright-runner
-          # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
+          # onnxruntime-node@1.31.1 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
           - ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner"}') }}
           - platform: ubuntu-22.04
@@ -362,7 +362,7 @@ jobs:
           store-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (2026-12-10)
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
