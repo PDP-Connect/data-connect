@@ -161,7 +161,7 @@ export function recordEventTime(
   for (const [field, role] of Object.entries(roles)) {
     if (role !== "event-time") continue;
     const raw = data[field];
-    const value = typeof raw === "string" ? raw : coerceTimestampValue(raw);
+    const value = coerceTimestampValue(raw);
     const time = readStoredTime(value);
     if (value !== null && (time.kind === "instant" || time.kind === "wall-time")) return value;
   }

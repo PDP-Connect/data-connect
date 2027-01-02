@@ -1577,13 +1577,12 @@ function timeRangeStreamTargets(
       continue;
     }
     const metadata = lookupSearchTimestampMetadata(timestampMetadata, summary.connector_id, streamName);
-    // The date a row shows, when the server can filter by it; otherwise the field it can filter by.
-    const fields = [
-      { field: metadata?.event_time_field, operators: metadata?.event_time_range_operators },
-      { field: metadata?.consent_time_field, operators: metadata?.consent_time_range_operators },
-    ].flatMap(({ field, operators }) => (field ? [{ field, rangeFilterable: Boolean(operators?.includes("gte") && operators.includes("lt")) }] : []));
-    const chosen = fields.find((candidate) => candidate.rangeFilterable) ?? fields[0];
-    if (chosen) targets.push({ consentTimeField: chosen.field, rangeFilterable: chosen.rangeFilterable, streamName });
+    // Only the date a row shows. Another date of the record is no substitute, even when the server can filter by it.
+    const consentTimeField = metadata?.event_time_field || metadata?.consent_time_field;
+    if (consentTimeField) {
+      const operators = (metadata?.event_time_field ? metadata.event_time_range_operators : metadata?.consent_time_range_operators) ?? [];
+      targets.push({ consentTimeField, rangeFilterable: operators.includes("gte") && operators.includes("lt"), streamName });
+    }
   }
   return targets;
 }

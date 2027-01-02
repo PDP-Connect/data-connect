@@ -347,6 +347,17 @@ test("DATE-FILTERED declared time without source range support is not called und
   assert.ok(result.warnings.some(w => w.code === "time_range_unfilterable_kinds"));
 });
 
+test("DATE-FILTERED records are chosen by the date they show, not by another date the server can filter by", async () => {
+  const summary = makeSummary({ connection_id: "cin_practice", connector_id: "practice", streams: ["entries"] });
+  const manifest = { connector_id: "practice", streams: [{ name: "entries", consent_time_field: "started_at", query: { range_filters: { started_at: ["gte", "lt"] } }, schema: { properties: { occurred_at: { type: "string", x_pdpp_role: "event-time" }, started_at: { type: "string" } } } }] } as ConnectorManifest;
+  const calls: unknown[] = [];
+  const source = calendarWindowSource([summary], [manifest], ["2026-12-04", "2026-12-05"], calls);
+  const result = await assembleExplorerData({ connection: "cin_practice", since: "2026-12-04", until: "2026-12-04" }, source, "https://rs.test");
+  assert.deepEqual(calls, [undefined]);
+  assert.deepEqual(result.feed.map(row => [row.recordId, row.displayAt]), [["2026-12-04", "2026-12-04"]]);
+  assert.ok(result.warnings.some(w => w.code === "time_range_unfilterable_kinds"));
+});
+
 test("DATE-FILTERED untimed kinds are named and omitted from chart targets", async () => {
   const summary = makeSummary({ connection_id: "cin_ynab", connector_id: "ynab", streams: ["transactions", "notes"] });
   const source = calendarWindowSource([summary], [dateManifest("ynab", "transactions", "notes")], [], []);
