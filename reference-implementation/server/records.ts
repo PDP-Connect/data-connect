@@ -75,6 +75,7 @@ import {
   validateConnectionAlias as validateConnectionAliasShared,
 } from "./connection-id-request.ts";
 import {
+  type ConnectionReads,
   AmbiguousConnectionError,
   listReadableConnections,
   projectBindingForWire,
@@ -747,6 +748,8 @@ interface StorageBinding {
   connector_instance_id?: string;
 }
 interface ReadRequestBindingsArgs {
+  /** Shared by the streams of one request, so that none of them asks the database the same again. */
+  reads?: ConnectionReads | undefined;
   grant: ReadGrant | null;
   ownerRead?: boolean;
   /** The person whose connections an owner read may span (server/person-scope.ts). */
@@ -9929,6 +9932,7 @@ export async function listStreamsAcrossBindings(
  */
 export async function resolveReadRequestBindings({
   person,
+  reads,
   storageBinding,
   grant,
   requestParams,
@@ -9950,7 +9954,7 @@ export async function resolveReadRequestBindings({
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
-    ? (connectorId ? await listReadableConnections(person, connectorId) : []).map(
+    ? (connectorId ? await listReadableConnections(person, connectorId, reads) : []).map(
         (connection) => connection.connectorInstanceId
       )
     : streamName
@@ -9961,6 +9965,7 @@ export async function resolveReadRequestBindings({
     connectorId,
     connectorInstanceIdHint,
     ownerSubjectId,
+    reads,
     requestParams,
   });
   return {

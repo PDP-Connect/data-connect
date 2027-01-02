@@ -229,6 +229,41 @@ function getStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
+/** The stored facts that decide which connections a read reaches. None of them depends on the stream being read. */
+export interface ConnectionReads {
+  get(connectorInstanceId: string): Promise<ConnectorInstance | null>;
+  hasSeveralPeople(): Promise<boolean>;
+  listByOwner(person: PersonScope): Promise<ConnectorInstance[]>;
+}
+
+const DIRECT_CONNECTION_READS: ConnectionReads = {
+  get: async (connectorInstanceId) => getStore().get(connectorInstanceId),
+  hasSeveralPeople: async () => installHasSeveralPeople(),
+  listByOwner: async (person) => getStore().listByOwner(requirePersonScope(person).personId),
+};
+
+function once<T>(answers: Map<string, T>, key: string, read: () => T): T {
+  const answer = answers.get(key) ?? read();
+  answers.set(key, answer);
+  return answer;
+}
+
+/**
+ * `ConnectionReads` that asks the database each question once. Make a new one for each request: the answers, a failure
+ * too, hold for its lifetime. Each stream's permission is still decided on its own; only the facts are shared.
+ */
+export function connectionReadsForOneRequest(): ConnectionReads {
+  const connections = new Map<string, ReturnType<ConnectionReads["get"]>>();
+  const owned = new Map<string, ReturnType<ConnectionReads["listByOwner"]>>();
+  let severalPeople: Promise<boolean> | undefined;
+  return {
+    get: (connectorInstanceId) => once(connections, connectorInstanceId, () => DIRECT_CONNECTION_READS.get(connectorInstanceId)),
+    hasSeveralPeople: () => (severalPeople ??= DIRECT_CONNECTION_READS.hasSeveralPeople()),
+    listByOwner: (person) =>
+      once(owned, requirePersonScope(person).personId, () => DIRECT_CONNECTION_READS.listByOwner(person)),
+  };
+}
+
 /**
  * Project a store instance row to the wire `connection` envelope used by
  * `available_connections` in the typed `ambiguous_connection` error.
@@ -301,8 +336,12 @@ export function readableConnections(
 }
 
 /** `readableConnections` of one connector, for a person. */
-export async function listReadableConnections(person: PersonScope, connectorId: string): Promise<ConnectorInstance[]> {
-  return readableConnections(await getStore().listByOwner(requirePersonScope(person).personId), [connectorId]);
+export async function listReadableConnections(
+  person: PersonScope,
+  connectorId: string,
+  reads: ConnectionReads = DIRECT_CONNECTION_READS
+): Promise<ConnectorInstance[]> {
+  return readableConnections(await reads.listByOwner(person), [connectorId]);
 }
 
 /**
@@ -344,6 +383,7 @@ export async function resolveFanInBindings({
   ownerSubjectId,
   connectorId,
   connectorInstanceIdHint: _connectorInstanceIdHint = null,
+  reads = DIRECT_CONNECTION_READS,
   requestConnectionId = null,
   authorizedInstanceIds,
 }: {
@@ -351,6 +391,7 @@ export async function resolveFanInBindings({
   connectorId: string | null | undefined;
   connectorInstanceIdHint?: string | null;
   ownerSubjectId: string | null | undefined;
+  reads?: ConnectionReads | undefined;
   requestConnectionId?: string | null;
 }): Promise<{
   bindings: Array<ActiveBinding | { connectorId: string; connectorInstanceId: string; displayName: null }>;
@@ -365,18 +406,15 @@ export async function resolveFanInBindings({
     throw new ConnectionNotFoundError("The grant does not authorize any source instances for this stream.");
   }
 
-  const store = isPostgresStorageBackend()
-    ? createPostgresConnectorInstanceStore()
-    : createSqliteConnectorInstanceStore();
   // The shared rule (installHasSeveralPeople): two or more people rows, kept for removed people. Once true, a read
   // must name the person it is for; one that names no person reads nothing.
-  const hasHadPeople = await installHasSeveralPeople();
+  const hasHadPeople = await reads.hasSeveralPeople();
   if (hasHadPeople && ownerSubjectId == null) {
     return { bindings: [], warnings };
   }
   const owned = await Promise.all(
     [...new Set(authorizedInstanceIds)].map(async (connectorInstanceId) => {
-      const instance = await store.get(connectorInstanceId);
+      const instance = await reads.get(connectorInstanceId);
       if (!instance) {
         if (requestConnectionId && requestConnectionId !== connectorInstanceId) {
           return null;
@@ -535,6 +573,7 @@ export async function resolveRequestBindings({
   ownerSubjectId,
   connectorId,
   connectorInstanceIdHint = null,
+  reads,
   requestParams = {},
   authorizedInstanceIds,
 }: {
@@ -542,6 +581,7 @@ export async function resolveRequestBindings({
   connectorId: string | null | undefined;
   connectorInstanceIdHint?: string | null;
   ownerSubjectId: string | null | undefined;
+  reads?: ConnectionReads | undefined;
   requestParams?: Record<string, unknown>;
 }) {
   const { connectionId: requestConnectionId, warnings: aliasWarnings } = resolveRequestConnectionId(requestParams);
@@ -550,6 +590,7 @@ export async function resolveRequestBindings({
     connectorId,
     connectorInstanceIdHint,
     ownerSubjectId,
+    reads,
     requestConnectionId,
   });
   return {

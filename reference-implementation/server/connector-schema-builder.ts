@@ -14,7 +14,7 @@
  */
 
 import { listRunSummariesByConnectorIds } from "../lib/spine.ts";
-import { listGrantedConnectionsForStream, projectBindingForWire } from "./connection-identity.ts";
+import { type ConnectionReads, listGrantedConnectionsForStream, projectBindingForWire } from "./connection-identity.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { grantFieldNames } from "./readable-fields.ts";
 import {
@@ -418,6 +418,7 @@ async function resolveStreamBindings({
   grant,
   ownerRead = false,
   person,
+  reads,
   requestParams,
   storageBinding,
   streamName,
@@ -425,6 +426,7 @@ async function resolveStreamBindings({
   grant: Record<string, unknown>;
   ownerRead?: boolean;
   person: PersonScope;
+  reads?: ConnectionReads | undefined;
   requestParams: Record<string, unknown>;
   storageBinding: StorageBinding;
   streamName: string;
@@ -434,6 +436,7 @@ async function resolveStreamBindings({
       grant: grant as unknown as Parameters<typeof resolveReadRequestBindings>[0]["grant"],
       ownerRead,
       person,
+      reads,
       requestParams,
       storageBinding: storageBinding as unknown as NonNullable<
         Parameters<typeof resolveReadRequestBindings>[0]["storageBinding"]
@@ -454,6 +457,7 @@ export async function listSubjectVisibleStreamSummaries({
   manifest,
   grant,
   person,
+  reads,
   connectionId = null,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
@@ -461,6 +465,7 @@ export async function listSubjectVisibleStreamSummaries({
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
   person: PersonScope;
+  reads?: ConnectionReads | undefined;
   /** The request's connection selector: counts and update times come from that connection only. */
   connectionId?: string | null;
 }): Promise<Record<string, unknown>[]> {
@@ -487,6 +492,7 @@ export async function listSubjectVisibleStreamSummaries({
         grant: typedGrant as unknown as Record<string, unknown>,
         ownerRead: grant === null,
         person,
+        reads,
         requestParams: connectionId ? { connection_id: connectionId } : {},
         storageBinding,
         streamName: streamGrant.name,
@@ -609,18 +615,21 @@ export async function buildConnectorDiscoveryItem({
   manifest,
   grant = null as Record<string, unknown> | null,
   person,
+  reads,
 }: {
   source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   manifest: Record<string, unknown>;
   grant?: Record<string, unknown> | null;
   person: PersonScope;
+  reads?: ConnectionReads | undefined;
 }) {
   const connectorId = (storageBinding.connector_id as string | null | undefined) ?? null;
   const rawSummaries = await listSubjectVisibleStreamSummaries({
     grant,
     manifest,
     person,
+    reads,
     source,
     storageBinding,
   });
