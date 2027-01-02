@@ -33,7 +33,7 @@ import { Field } from "../../../../components/field.tsx";
 import { Row, RowGroup } from "../../../../components/row.tsx";
 import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
 import { buildPeekFields, fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
+import { declaredEventTimeField, pickSearchDisplayTimestamp, recordEventTime } from "@pdpp/operator-ui/lib/search-record-timestamps";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordCalendarDate } from "../../../../explore/explore-presentation.ts";
 import { notFound, redirect, unstable_rethrow } from "next/navigation";
@@ -305,18 +305,17 @@ export default async function RecordDetailPage({
   // StreamMetadata uses [k: string]: unknown, so narrow consent_time_field /
   // cursor_field to the typed shape pickSemanticTimestamp expects. Drives both
   // the page header (below) and the inspector's authored-date row.
-  const tsMetadata = recordMetadata
-    ? {
-        consent_time_field:
-          typeof recordMetadata.consent_time_field === "string" ? recordMetadata.consent_time_field : null,
-        cursor_field: typeof recordMetadata.cursor_field === "string" ? recordMetadata.cursor_field : null,
-      }
-    : null;
+  const fieldProperties = childManifestStream?.schema?.properties;
+  const tsMetadata = {
+    event_time_field: declaredEventTimeField(fieldProperties, recordMetadata?.field_capabilities),
+    consent_time_field: typeof recordMetadata?.consent_time_field === "string" ? recordMetadata.consent_time_field : null,
+    cursor_field: typeof recordMetadata?.cursor_field === "string" ? recordMetadata.cursor_field : null,
+  };
   const semanticTs = pickSemanticTimestamp(tsMetadata, record.data);
   const { language, now, zone } = await readRecordPageClock();
   const display = pickSearchDisplayTimestamp({ data: record.data, emittedAt: record.emitted_at, metadata: tsMetadata });
-  const displayAt = exploreRecordCalendarDate(display.value, zone, language, now) ? display.value : record.emitted_at;
-  const fieldProperties = childManifestStream?.schema?.properties;
+  const authoredDate = display.isSemantic && Boolean(exploreRecordCalendarDate(display.value, zone, language, now));
+  const displayAt = authoredDate ? display.value : record.emitted_at;
   const declaredTypes = deriveDeclaredFieldTypes({ field_capabilities: recordMetadata?.field_capabilities });
   const identifiers = declaredIdentifiers(childManifestStream as Parameters<typeof declaredIdentifiers>[0]);
   const detail = recordDetailModel(
@@ -324,8 +323,9 @@ export default async function RecordDetailPage({
     { displayAt, language, now, sourceName: sourceLabel, zone }, declaredTypes, identifiers,
   );
   const { declaredRoles, fieldCapabilities, preview: detailPreview } = detail;
-  const sourceUpdatedAt = recordEventTime(displayAt, record.data, declaredRoles);
-  const updatedAt = <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} />;
+  const sourceUpdatedAt = authoredDate ? recordEventTime(displayAt, record.data, declaredRoles) : displayAt;
+  const copiedDate = exploreRecordCalendarDate(record.emitted_at, zone, language, now);
+  const updatedAt = authoredDate ? <RecordDate language={language} zone={zone} now={now} value={sourceUpdatedAt} /> : copiedDate ? `Copied on ${copiedDate}` : "Copy date unavailable";
   const inspectorRecord = {
     bodyJson: JSON.stringify(record.data, null, 2),
     connectionDisplayName: sourceLabel,
@@ -569,6 +569,7 @@ export default async function RecordDetailPage({
               data: child.data,
               emittedAt: child.emitted_at,
               metadata: {
+                event_time_field: declaredEventTimeField(properties, metadata?.field_capabilities),
                 consent_time_field: typeof metadata?.consent_time_field === "string" ? metadata.consent_time_field : null,
                 cursor_field: typeof metadata?.cursor_field === "string" ? metadata.cursor_field : null,
               },

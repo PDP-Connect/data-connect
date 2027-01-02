@@ -1465,6 +1465,7 @@ function FeedControls({
 }) {
   const restartedMessage = warnings.find((warning) => warning.code === "explore_restarted")?.message ?? null;
   const undatedMessage = warnings.find((warning) => warning.code === "time_range_undated_kinds")?.message ?? null;
+  const unfilterableMessage = warnings.find((warning) => warning.code === "time_range_unfilterable_kinds")?.message ?? null;
   return (
     <div className="rr-x-controls">
       <div className="rr-x-searchrow">
@@ -1510,6 +1511,7 @@ function FeedControls({
 
       {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
       {undatedMessage ? <StateMark>{undatedMessage}</StateMark> : null}
+      {unfilterableMessage ? <StateMark>{unfilterableMessage}</StateMark> : null}
       {/* The page restarted Explore from the top because its old position no longer applied (page.tsx); say so once. */}
       {restartedMessage ? <StateMark>{restartedMessage}</StateMark> : null}
 
@@ -3758,7 +3760,7 @@ export function ExploreCanvas({
           streamCounts={streamCountsMap}
           streamSuggestions={streamSuggestions}
           // An empty view still explains a restart or kinds omitted by a date range.
-          warnings={feedStateOnly ? data.warnings.filter((warning) => ["explore_restarted", "time_range_undated_kinds"].includes(warning.code)) : data.warnings}
+          warnings={feedStateOnly ? data.warnings.filter((warning) => ["explore_restarted", "time_range_undated_kinds", "time_range_unfilterable_kinds"].includes(warning.code)) : data.warnings}
         />
 
         {/* ── Descriptor-driven search header ── */}

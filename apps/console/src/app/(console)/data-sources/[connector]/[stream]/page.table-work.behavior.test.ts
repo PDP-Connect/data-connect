@@ -51,6 +51,8 @@ let lastSelected: { columns: string[]; mode: string } | null = null;
 
 type Row = { connection_id: string; data: Record<string, unknown>; emitted_at: string; id: string; instance_id: string; object: string; stream: string };
 let rows: Row[] = [];
+let streamCount: number | null = null;
+let streamDeclaration: { name: string; schema: { properties: Record<string, unknown> }; preview_fields?: string[] } | null = null;
 // biome-ignore lint/suspicious/noExplicitAny: the real modules are loaded dynamically to be wrapped.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the wrapped module is only known at run time.
 let realDisplay: any;
@@ -97,9 +99,9 @@ before(async () => {
         counts.deriveAllColumns += 1;
         return realRs.deriveAllColumns(records);
       },
-      getStreamMetadata: async () => null,
+      getStreamMetadata: async () => streamCount === null ? null : { name: "messages", record_count: streamCount },
       queryRecords: async () => ({ data: rows, has_more: false, next_cursor: undefined, object: "list", warnings: [] }),
-      readConnectorManifests: async () => ({ manifests: [], unreadableConnectorIds: [] }),
+      readConnectorManifests: async () => ({ manifests: streamDeclaration ? [{ connector_id: "mail", streams: [streamDeclaration] }] : [], unreadableConnectorIds: [] }),
       resolveSelectedColumns: (...args: [string | undefined, string[], string[]]) => {
         counts.resolveSelectedColumns += 1;
         lastSelected = realRs.resolveSelectedColumns(...args);
@@ -264,5 +266,60 @@ test("computeDefaultColumns with the observed field list matches its own enumera
     assert.deepEqual(realRs.computeDefaultColumns(proxied, { name: "messages", preview_fields: ["subject", "nope"] }, undefined, observed), ["subject"]);
     realRs.computeDefaultColumns(proxied, null);
     assert.equal(ownKeys, proxied.length, "without the list it still enumerates, for existing callers");
+  }
+});
+
+test("declared table columns stay in order as values arrive on later pages", async () => {
+  streamDeclaration = {
+    name: "messages",
+    schema: { properties: { state: { type: "string" }, label: { type: "string" }, note: { type: "string" } } },
+    preview_fields: ["note", "state"],
+  };
+  try {
+    rows = [row(0, { label: "first label", extra: "first extra" })];
+    const first = await renderPage({ view: "table", columns: "*" });
+    assert.deepEqual(lastSelected, { columns: ["state", "label", "note", "extra"], mode: "all" });
+    assert.match(first, /aria-label="Open record, Note not set"/);
+
+    const firstDefault = await renderPage({ view: "table" });
+    assert.deepEqual(lastSelected, { columns: ["state", "note"], mode: "default" });
+    assert.match(firstDefault, /Use Columns to show all fields/);
+
+    rows = [row(1, { note: "later note", state: "later state", extra: "later extra" })];
+    const later = await renderPage({ view: "table", columns: "*", cursors: "next" });
+    assert.deepEqual(lastSelected, { columns: ["state", "label", "note", "extra"], mode: "all" });
+    assert.match(later, /later note/);
+
+    await renderPage({ view: "table", cursors: "next" });
+    assert.deepEqual(lastSelected, { columns: ["state", "note"], mode: "default" });
+    await renderPage({ view: "table", columns: "label", cursors: "next" });
+    assert.deepEqual(lastSelected, { columns: ["label"], mode: "custom" });
+
+    // Without preview fields, the default is still fixed by declarations,
+    // rather than inferred from whatever values this page happens to carry.
+    delete streamDeclaration.preview_fields;
+    await renderPage({ view: "table", cursors: "next" });
+    assert.deepEqual(lastSelected, { columns: ["state", "label", "note"], mode: "default" });
+  } finally {
+    streamDeclaration = null;
+  }
+});
+
+test("records without text remain visible, unlike a truly empty stream", async () => {
+  try {
+    streamCount = 2;
+    rows = [row(0, {}), row(1, {})];
+    const saved = await renderPage({});
+    assert.match(saved, /2 records/);
+    assert.match(saved, /href="\/data-sources\/cin_1\/messages\/msg_0"/);
+    assert.match(saved, /href="\/data-sources\/cin_1\/messages\/msg_1"/);
+    assert.doesNotMatch(saved, /No records\./);
+
+    streamCount = 0;
+    rows = [];
+    const empty = await renderPage({});
+    assert.match(empty, /No records\./);
+  } finally {
+    streamCount = null;
   }
 });

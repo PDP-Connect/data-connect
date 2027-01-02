@@ -9,6 +9,8 @@ export interface SearchTimestampMetadata {
   /** The range operators the manifest declares for the consent time field (`gte`, `lt`, ...); empty when none. */
   consent_time_range_operators?: readonly string[] | null;
   cursor_field?: string | null;
+  event_time_field?: string | null;
+  event_time_range_operators?: readonly string[] | null;
 }
 
 export interface SearchDisplayTimestamp {
@@ -46,6 +48,20 @@ export function lookupSearchTimestampMetadata(
   return metadataByKey.get(searchTimestampMetadataKey(connectorId, stream)) ?? null;
 }
 
+/** The field a stream declares as its event time. The server dates stored records by the same rule (declaredRecordEventTimeField). */
+export function declaredEventTimeField(
+  properties: Readonly<Record<string, unknown>> | undefined,
+  capabilities?: Readonly<Record<string, { role?: unknown; schema?: unknown }>>
+): string | null {
+  const roles: string[] = [];
+  for (const field of new Set([...Object.keys(properties ?? {}), ...Object.keys(capabilities ?? {})])) {
+    const property = properties?.[field] ?? capabilities?.[field]?.schema;
+    const role = capabilities?.[field]?.role ?? (property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined);
+    if (role === "event-time") roles.push(field);
+  }
+  return roles.sort()[0] ?? null;
+}
+
 function humanizeFieldName(field: string): string {
   return field.replace(UNDERSCORE_RE, " ");
 }
@@ -78,7 +94,7 @@ function pickDeclaredTimestamp(
   if (!(metadata && data)) {
     return null;
   }
-  const candidates = [metadata.consent_time_field, metadata.cursor_field].filter(
+  const candidates = [metadata.consent_time_field || metadata.event_time_field, metadata.cursor_field].filter(
     (field, index, all): field is string =>
       typeof field === "string" && field.length > 0 && all.indexOf(field) === index
   );

@@ -28,13 +28,13 @@ function isSentinelTimestamp(value: string): boolean {
 }
 
 export function pickSemanticTimestamp(
-  metadata: { consent_time_field?: string | null; cursor_field?: string | null } | null | undefined,
+  metadata: { consent_time_field?: string | null; cursor_field?: string | null; event_time_field?: string | null } | null | undefined,
   data: Record<string, unknown> | null | undefined
 ): SemanticTimestamp {
   if (!(metadata && data)) {
     return null;
   }
-  const candidates = [metadata.consent_time_field, metadata.cursor_field].filter(
+  const candidates = [metadata.consent_time_field || metadata.event_time_field, metadata.cursor_field].filter(
     (field, index, all): field is string =>
       typeof field === "string" && field.length > 0 && all.indexOf(field) === index
   );

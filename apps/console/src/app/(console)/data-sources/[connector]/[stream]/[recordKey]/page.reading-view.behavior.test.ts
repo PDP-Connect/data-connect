@@ -349,7 +349,9 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.indexOf(">Details<") > fold);
   assert.ok(!html.includes("Other details"));
   // Details keeps dates and a yes/no value read as Yes or No; an identifier and a structured value are left to the technical details page.
-  assert.ok(html.indexOf("Create time") > fold && html.indexOf("Update time") > fold);
+  // The declared event time (update_time) is the date under the title, so Details does not repeat it.
+  assert.ok(html.indexOf("Create time") > fold && !html.includes("Update time"));
+  assert.ok(!html.includes("Copied on"));
   assert.ok(/Archived<[\s\S]*?>No</.test(html.slice(fold)) && !html.includes("Is archived") && !html.includes(">false<"));
   assert.ok(!html.includes("Current node") && !html.includes("43ec1ea4") && !html.includes("Model counts") && !html.includes("gpt-x"));
   assert.ok(html.indexOf("Technical details") > fold);

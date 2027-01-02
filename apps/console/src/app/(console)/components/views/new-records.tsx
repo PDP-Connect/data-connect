@@ -131,8 +131,13 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
   } else if (rows.length === 0) {
-    // Records that exist but cannot lead Home are not "coming"; Explore still reaches them.
-    content = <EmptyRows note={entries.length > 0 ? "Nothing new to show today." : "Your newest records will appear here."} />;
+    const kinds = new Set(entries.map(entry => entry.stream));
+    const connections = new Set(entries.map(entry => entry.connectionId));
+    const params = new URLSearchParams();
+    for (const kind of kinds) params.append("stream", kind);
+    if (entries.every(entry => Boolean(entry.connectionId))) for (const id of connections) if (id) params.append("connection", id);
+    const href = `/explore?${params}`;
+    content = <EmptyRows note={entries.length > 0 ? <>New records came in that aren’t shown here. <a href={href}>See them</a>.</> : "Your newest records will appear here."} />;
   } else {
     content = rows.map(({ day, entry, more, partial, run }, index) => {
       const moreWords = homeMoreRecords(more, accountFor(entry), partial, language);

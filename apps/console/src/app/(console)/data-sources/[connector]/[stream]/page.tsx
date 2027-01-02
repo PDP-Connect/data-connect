@@ -62,6 +62,7 @@ import { isStaleExploreCursorError } from "../../../explore/explore-cursor-resta
 import { recordLead } from "../../../explore/explore-presentation.ts";
 import { StreamRecordRow } from "./record-row.tsx";
 import { type PreparedTableCell, prepareTableCells } from "./table-cells.ts";
+import { declaredTableColumns, defaultDeclaredTableColumns } from "./table-columns.ts";
 import { firstRecordPageParam, recordOrderHref } from "../../../sources/[connector]/[stream]/record-order-url.ts";
 import { ShowOnTodaySetting } from "../../../sources/[connector]/[stream]/show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
@@ -281,12 +282,15 @@ export default async function StreamPage({
     ? !todayChoices.hidden.some(choice => choice.connectionId === connectionId && choice.stream === streamName)
     : null;
 
-  // Column discovery is table work: the reading list never shows columns, so
-  // it skips it. Table view enumerates the page's field names once and hands
-  // that list to the default-column heuristic instead of enumerating again.
-  const allColumns = tableView ? deriveAllColumns(page.data) : [];
+  // Column discovery is table work: the reading list never shows columns.
+  const declaredColumns = tableView
+    ? declaredTableColumns(streamManifest?.schema, fieldCapabilities, streamManifest?.preview_fields)
+    : [];
+  const allColumns = tableView ? [...new Set([...declaredColumns, ...deriveAllColumns(page.data)])] : [];
   const defaultColumns = tableView
-    ? computeDefaultColumns(page.data, streamManifest, undefined, allColumns).filter((column) => column !== "id")
+    ? declaredColumns.length > 0
+      ? defaultDeclaredTableColumns(declaredColumns, streamManifest?.preview_fields)
+      : computeDefaultColumns(page.data, streamManifest, undefined, allColumns).filter((column) => column !== "id")
     : [];
   const { columns, mode } = tableView
     ? resolveSelectedColumns(columnsParam, allColumns, defaultColumns)
@@ -397,6 +401,9 @@ export default async function StreamPage({
         </div>
       </div>
 
+      {tableView && allColumns.some((column) => !columns.includes(column)) ? (
+        <p className="rr-g-second">Use Columns to show all fields.</p>
+      ) : null}
       {partialReadMessage && page.data.length > 0 ? <p className="rr-g-second">{partialReadMessage}</p> : null}
       {manifestUnavailable ? (
         <p className="rr-g-second">

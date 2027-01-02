@@ -97,7 +97,8 @@ test("parts, facets and accounts are never promoted to Home rows", () => {
     ...named(role, "12:05"), feedRole: role,
   }));
   assert.equal((show(excluded).match(RECORD_NAMES) ?? []).length, 0);
-  assert.ok(show(excluded).includes("Nothing new to show today."));
+  assert.match(show(excluded), /New records came in/);
+  assert.match(show(excluded), /href="\/explore\?stream=owned_games&amp;connection=Library"[^>]*>See them/);
   assert.ok(!show(excluded).includes("Your newest records will appear here."));
   assert.ok(show([]).includes("Your newest records will appear here."));
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
