@@ -920,7 +920,7 @@ async function verifyWindowsArtifacts(bundleRoot, verifyReferenceStacks) {
 // merge build.
 export function listUnpackedWindowsEntries(releaseDir, resourceRoots) {
   const entries = readdirSync(releaseDir, { withFileTypes: true })
-    .filter(entry => entry.isFile())
+    .filter(entry => entry.isFile() || RETIRED_RESOURCE_FOLDERS.includes(normalizeEntry(entry.name)))
     .map(entry => entry.name)
   function visit(relativeDir) {
     for (const entry of readdirSync(join(releaseDir, relativeDir), {

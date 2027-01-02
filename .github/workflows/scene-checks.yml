@@ -287,6 +287,23 @@ jobs:
         if: matrix.part == 'tooling'
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
+      - name: Write the planned scene parts
+        if: matrix.part == 'tooling'
+        env:
+          SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
+          THEME: ${{ inputs.theme || 'light' }}
+          JOB_TOTAL: ${{ strategy.job-total }}
+        run: node --import tsx e2e/scenes/ci-plan.ts "$SCOPE" "$THEME" "$JOB_TOTAL" > "$RUNNER_TEMP/scene-plan.json"
+
+      - name: Upload the scene plan
+        if: matrix.part == 'tooling'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scene-checks-evidence-plan
+          path: ${{ runner.temp }}/scene-plan.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Check the scenes
         if: startsWith(matrix.part, 'scenes ')
         env:
@@ -297,6 +314,26 @@ jobs:
           scope=(--ci)
           if [[ "$SCOPE" == "all" ]]; then scope=(); fi
           pnpm --dir e2e run -s scenes shoot "${scope[@]}" --slice "${PART#scenes }" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
+
+      - name: Collect scene part evidence
+        if: always() && startsWith(matrix.part, 'scenes ')
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/scene-evidence"
+          printf '%s\n' "${PART#scenes }" > "$RUNNER_TEMP/scene-evidence/part.txt"
+          if [[ -f "$RUNNER_TEMP/scenes/manifest.json" ]]; then
+            cp "$RUNNER_TEMP/scenes/manifest.json" "$RUNNER_TEMP/scene-evidence/manifest.json"
+          fi
+
+      - name: Upload the scene part evidence
+        if: always() && startsWith(matrix.part, 'scenes ')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scene-checks-evidence-part-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/scene-evidence
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload the scene manifest and pictures
         if: always() && startsWith(matrix.part, 'scenes ')
@@ -325,3 +362,28 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
+
+      - name: Checkout the scene evidence checker
+        if: always() && needs.classify.outputs.scene_impacting == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || '' }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: always() && needs.classify.outputs.scene_impacting == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+
+      - name: Download the scene evidence
+        if: always() && needs.classify.outputs.scene_impacting == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: scene-checks-evidence-*
+          path: ${{ runner.temp }}/scene-evidence
+
+      - name: Require every planned scene to report
+        if: always() && needs.classify.outputs.scene_impacting == 'true'
+        run: node e2e/scenes/ci-evidence.ts "$RUNNER_TEMP/scene-evidence"

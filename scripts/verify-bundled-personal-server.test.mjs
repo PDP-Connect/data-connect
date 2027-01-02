@@ -580,6 +580,13 @@ describe("bundled runtime verifier", () => {
       expect(() =>
         assertPackagedNode(withoutNode, "DataConnect.exe", "windows")
       ).toThrow("Node.js sidecar")
+      // Neither retired root appears in the current bundle resource map.
+      write("Connectors/old.js")
+      mkdirSync(join(releaseDir, "pdpp-runtime"))
+      const retired = cli(["--unpacked-root", releaseDir])
+      expect(retired.status).not.toBe(0)
+      expect(retired.stderr).toMatch(/retired folders: connectors, pdpp-runtime/)
+
     } finally {
       rmSync(releaseDir, { recursive: true, force: true })
     }

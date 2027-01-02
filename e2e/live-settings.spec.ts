@@ -19,7 +19,7 @@ import {
 
 import { assertHarnessOwnership, startWatcher } from "./harness-safety.mjs"
 
-const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:1421"
+const BASE_URL = process.env.E2E_BASE_URL ?? ""
 const REMOTE_BASE_URL = process.env.E2E_REMOTE_BASE_URL ?? ""
 const BUFFERING_BASE_URL = process.env.E2E_BUFFERING_BASE_URL ?? ""
 const OWNER_PASSWORD = process.env.E2E_OWNER_PASSWORD ?? ""
